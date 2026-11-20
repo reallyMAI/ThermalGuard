@@ -1,1 +1,86 @@
 
+name: build-deb
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 运行核心单元测试
+        run: |
+          set -e
+          cc -std=c11 -Wall -Wextra -O2 src/TGCurve.c tests/test_curve.c -lm -o /tmp/test_curve
+          /tmp/test_curve
+          cc -std=c11 -Wall -Wextra -O2 src/TGSafetyCore.c tests/test_guard.c -lm -o /tmp/test_guard
+          /tmp/test_guard
+          cc -std=c11 -Wall -Wextra -O2 src/TGHistoryCore.c tests/test_history.c -lm -o /tmp/test_history
+          /tmp/test_history
+          cc -std=c11 -Wall -Wextra -O2 src/TGSafeBoot.c tests/test_safeboot.c -lm -o /tmp/test_safeboot
+          /tmp/test_safeboot
+      - name: Python 交叉验证
+        run: python3 tests/test_curve_mirror.py
+      - name: plist 语法检查
+        run: |
+          sudo apt-get install -y libplist-utils
+          find . -name '*.plist' -exec plutil -lint {} \;
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      THEOS: ${{ github.workspace }}/_theos
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential make perl git curl rsync \
+            zip unzip xz-utils file dpkg fakeroot python3 clang lld libplist-utils
+
+      - name: 安装 ldid
+        run: |
+          VER="v2.1.5-procursus7"
+          sudo curl -fL --retry 3 \
+            -o /usr/local/bin/ldid \
+            "https://github.com/ProcursusTeam/ldid/releases/download/${VER}/ldid_linux_x86_64"
+          sudo chmod 0755 /usr/local/bin/ldid
+
+      - name: 安装 Theos
+        run: |
+          git clone --depth 1 --recurse-submodules --shallow-submodules \
+            https://github.com/theos/theos.git "$THEOS"
+
+      - name: 安装 iOS SDK
+        run: |
+          mkdir -p "$THEOS/sdks"
+          curl -fL --retry 3 -o /tmp/sdk.tar.xz \
+            "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
+          tar xJf /tmp/sdk.tar.xz -C "$THEOS/sdks"
+
+      - name: 构建安装包
+        run: |
+          set -e
+          chmod 0755 layout/DEBIAN/postinst
+          chmod 0644 layout/DEBIAN/control
+          make package FINALPACKAGE=1 \
+            ARCHS="arm64" \
+            THEOS_PACKAGE_SCHEME=rootless \
+            THEOS_PACKAGE_ARCH=iphoneos-arm64 \
+            STRIP=0 OPTFLAG=-O2 \
+            THEOS_PLATFORM_DEB_COMPRESSION_TYPE=gzip
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThermalGuard-deb
+          path: packages/*.deb
+          retention-days: 30
