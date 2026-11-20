@@ -1,0 +1,415 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>装完默认全部关闭，逐项打开即可，改完立刻生效（无需重启，也不会重启 thermalmonitord）。</string>
+			<key>label</key>
+			<string>总开关</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>key</key>
+			<string>enabled</string>
+			<key>label</key>
+			<string>启用 ThermalGuard</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>数据来自 thermalmonitord 每 0.5 秒写入的状态文件。</string>
+			<key>label</key>
+			<string>实时状态</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>showStatus:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>查看温度 / 充电功率 / 执行层</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>previewCurve:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>预览功率曲线（按当前参数）</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>拦截温控决策树，并钳制 CPU 上限，让系统不因发热主动降频。代价是机身会比原厂更热，请自己掌握时长。</string>
+			<key>label</key>
+			<string>① 防降频</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>key</key>
+			<string>antiThrottle</string>
+			<key>label</key>
+			<string>关闭温度降频</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>系统过热时最主要的降温手段是压低屏幕亮度。打开后屏幕不因温度自动变暗，同时把热配置里的背光衰减表整段拉平。</string>
+			<key>label</key>
+			<string>② 防温控暗屏</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>key</key>
+			<string>antiDim</string>
+			<key>label</key>
+			<string>屏幕不因发热变暗</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>已内置最优参数，无需调整：
+• 电池 ≤30°C：按机型峰值满速充（A16/A17 27W）
+• 30→43°C：功率线性降到 15W 地板
+• &gt;43°C：保持 15W，防止边充边掉电
+
+温度抖动由算法自动平滑，功率变化带速率限制，不会来回跳。
+想钉住某个功率，用下面「④ 手动充电档位」。</string>
+			<key>label</key>
+			<string>③ 充电功率随温度下降</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>key</key>
+			<string>chargeCurve</string>
+			<key>label</key>
+			<string>启用充电功率曲线</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>平衡 = 防降频 + 充电曲线同时跑；满血 = 只防降频，充电全速；充电优先 = 只跑充电曲线，不碰性能。
+
+手动档位（第 ④ 组）开着时，这里的「充电」部分被覆盖，但防降频仍按模式走。</string>
+			<key>label</key>
+			<string>运行模式</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>chooseMode:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>footerText</key>
+			<string>点击选择运行模式。当前值：见按钮上方的说明。</string>
+			<key>label</key>
+			<string>模式</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>打开后不再看温度曲线，直接钉在选定档位。适合「我知道现在要什么」的场景：睡前选慢充、打游戏选涓流、急着出门选满速。
+
+注意「暂停充电」不是真断电 —— 它把输入压到充电 IC 的最低档，系统会显示未在充电，但电池仍在被微流维护。要彻底停必须拔线。</string>
+			<key>label</key>
+			<string>④ 手动充电档位</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>key</key>
+			<string>chargeModeEnabled</string>
+			<key>label</key>
+			<string>启用手动档位</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>chooseChargeMode:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>footerText</key>
+			<string>点击选择档位：自动 / 满速 / 标准 20W / 慢充 12W / 涓流 7.5W / 暂停充电 2.5W。
+
+⚠️ 验证方法：电量要低于 85% 且正在充电时才看得到效果。
+满电（100%）时系统本身就不接受输入功率，任何限流都不会有数值变化，属于正常现象。
+
+验证时插着充电器 → 点上面「查看温度 / 充电功率 / 执行层」，看「执行层」是不是 L1/L2/L3。</string>
+			<key>label</key>
+			<string>档位</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>每 30 秒采一个样本，滚动保留最近 24 小时（2880 条）。记录电池温度、SoC 结温、曲线目标瓦数、实际输入瓦数、限流值、CPU 上限、充电状态、安全阀与保护开关状态。
+
+不是图表 —— 是一页文本报告 + 字符柱状图（零花线），外加可导出的 CSV。</string>
+			<key>label</key>
+			<string>⑤ 温控记录</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>key</key>
+			<string>historyEnabled</string>
+			<key>label</key>
+			<string>启用记录</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>showHistory:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>footerText</key>
+			<string>显示样本数、时间跨度、电池温度与实际功率的字符柱状图，以及统计摘要。</string>
+			<key>label</key>
+			<string>查看记录报告</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>exportHistory:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>footerText</key>
+			<string>导出到 /var/mobile/Library/Preferences/com.noct.thermalguard.history.csv，可用 Filza 或爱思助手取出。</string>
+			<key>label</key>
+			<string>导出 CSV</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>clearHistory:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>清空记录</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>30</string>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>footerText</key>
+			<string>5–300 秒。30 秒 = 24 小时；60 秒 = 48 小时；10 秒 = 8 小时。</string>
+			<key>key</key>
+			<string>historyInterval</string>
+			<key>keyboard</key>
+			<string>numbers</string>
+			<key>label</key>
+			<string>采样间隔 (秒)</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>和安全阀不是一回事：安全阀是「这一刻超温就放行，温度回落立刻重新接管」，只在后台兜底；保护开关是「一旦跳闸就保持断开」，必须明确动作才恢复。
+
+跳闸条件：SoC 结温超限 / 电池温度超限 / 连续读温失败 / 连续写入充电属性失败 / 手动关闭。
+温度类原因有 2°C 回差，冷却后自动恢复；写入失败与手动关闭只能手动恢复。</string>
+			<key>label</key>
+			<string>保护开关（锁存）</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>key</key>
+			<string>keepGuard</string>
+			<key>label</key>
+			<string>启用保护开关</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>showGuardStatus:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>查看保护状态 / 跳闸原因</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>clearGuardTrip:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>footerText</key>
+			<string>跳闸后点这个才会恢复。设置里改一下温度阈值也会重新评估。</string>
+			<key>label</key>
+			<string>清除跳闸，恢复接管</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>58</string>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>footerText</key>
+			<string>必须比安全阀高至少 3°C（安全阀先兜底，保护开关后锁存）。默认 58°C。</string>
+			<key>key</key>
+			<string>guardSocCelsius</string>
+			<key>keyboard</key>
+			<string>numbers</string>
+			<key>label</key>
+			<string>SoC 跳闸温度 (°C)</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>45</string>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>footerText</key>
+			<string>充电时电池温度的实际约束。默认 45°C（接近原厂停充门限）。</string>
+			<key>key</key>
+			<string>guardBatteryCelsius</string>
+			<key>keyboard</key>
+			<string>numbers</string>
+			<key>label</key>
+			<string>电池跳闸温度 (°C)</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>footerText</key>
+			<string>关掉后任何跳闸都要手动清除（更保守）。</string>
+			<key>key</key>
+			<string>guardAutoRecover</string>
+			<key>label</key>
+			<string>温度类原因自动恢复</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>2.0</string>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>footerText</key>
+			<string>必须降到「上限 − 回差」以下才恢复。2°C 能避免在阈值附近反复跳闸/恢复。</string>
+			<key>key</key>
+			<string>guardHysteresisCelsius</string>
+			<key>keyboard</key>
+			<string>numbers</string>
+			<key>label</key>
+			<string>恢复回差 (°C)</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>5</string>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>footerText</key>
+			<string>充电属性连续写失败多少次就跳闸。默认 5 次（约 2.5 秒）。</string>
+			<key>key</key>
+			<string>guardFailCount</string>
+			<key>keyboard</key>
+			<string>numbers</string>
+			<key>label</key>
+			<string>连续写失败跳闸阈值 (次)</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>10</string>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>footerText</key>
+			<string>默认 10 次（约 5 秒）。比单次失败可靠，又不会因为一次抖动就跳闸。</string>
+			<key>key</key>
+			<string>guardMissCount</string>
+			<key>keyboard</key>
+			<string>numbers</string>
+			<key>label</key>
+			<string>连续读温失败跳闸阈值 (次)</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>SoC 结温超过阈值、读温失败、或温度数据超过 15 秒没更新时，立刻撤销全部接管、把控制权交还系统。温度回落后会自动重新接管 —— 这是它和保护开关的区别。</string>
+			<key>label</key>
+			<string>安全阀（瞬时）</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>key</key>
+			<string>keepSafeValve</string>
+			<key>label</key>
+			<string>启用安全阀</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>55</string>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>footerText</key>
+			<string>SoC 结温超过此值立即交还系统。默认 55°C，低于 45°C 会被强制抬到 45°C。必须低于保护开关的 SoC 上限。</string>
+			<key>key</key>
+			<string>safeValveCelsius</string>
+			<key>keyboard</key>
+			<string>numbers</string>
+			<key>label</key>
+			<string>安全阀温度 (°C)</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>ThermalGuard</string>
+</dict>
+</plist>

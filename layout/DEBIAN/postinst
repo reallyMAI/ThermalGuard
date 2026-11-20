@@ -1,0 +1,61 @@
+#!/bin/bash
+# 安装/升级后让新 dylib 立刻生效。
+# roothide / rootless 下 dpkg 在 jbroot 里跑，路径由 dpkg 的 root 决定，
+# 不要硬编码 /var/jb（roothide 的 bootstrap 目录是随机的 .jbroot-XXXX）。
+set -e
+
+DYLIB="$(dirname "$0")/../Library/MobileSubstrate/DynamicLibraries/ThermalGuard.dylib"
+[ -f "$DYLIB" ] && chmod 755 "$DYLIB" 2>/dev/null || true
+
+# 默认值：功能性开关全部关闭，只留保护层开启
+PREFS="/var/mobile/Library/Preferences/com.noct.thermalguard.plist"
+if [ ! -f "$PREFS" ]; then
+    mkdir -p "$(dirname "$PREFS")"
+    cat > "$PREFS" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>enabled</key><true/>
+	<key>antiThrottle</key><false/>
+	<key>antiDim</key><false/>
+	<key>chargeCurve</key><false/>
+	<key>mode</key><integer>0</integer>
+	<key>chargeStartCelsius</key><real>30</real>
+	<key>chargeStopCelsius</key><real>43</real>
+	<key>chargeFloorWatt</key><real>15</real>
+	<key>keepSafeValve</key><true/>
+	<key>safeValveCelsius</key><real>68</real>
+	<key>keepGuard</key><true/>
+	<key>guardSocCelsius</key><real>72</real>
+	<key>guardBatteryCelsius</key><real>45</real>
+	<key>guardAutoRecover</key><true/>
+	<key>guardHysteresisCelsius</key><real>2.0</real>
+	<key>guardFailCount</key><integer>5</integer>
+	<key>guardMissCount</key><integer>10</integer>
+	<key>guardClearRequest</key><false/>
+	<key>chargeModeEnabled</key><false/>
+	<key>chargeMode</key><integer>0</integer>
+	<key>historyEnabled</key><true/>
+	<key>historyInterval</key><integer>30</integer>
+</dict>
+</plist>
+EOF
+    chown mobile:mobile "$PREFS" 2>/dev/null || true
+    chmod 0644 "$PREFS" 2>/dev/null || true
+fi
+
+# 清掉上次的崩溃循环计数，否则重装后会立刻自我禁用
+rm -f /var/mobile/Library/Preferences/com.noct.thermalguard.boot.plist
+
+# 设置面板（mobile 进程）需要读 root 域的状态文件。
+# thermalmonitord 的沙盒不允许 chmod，所以必须在安装时（root、无沙盒）改。
+# 0711 = 可穿越、不可列目录；目录内其他文件仍是 0600，只有状态文件 0644。
+chmod 0700 /var/root 2>/dev/null || true
+chmod 0700 /var/root/Library 2>/dev/null || true
+chmod 0700 /var/root/Library/Preferences 2>/dev/null || true
+STATUS="/var/root/Library/Preferences/com.noct.thermalguard.status.plist"
+[ -f "$STATUS" ] && chmod 0644 "$STATUS" 2>/dev/null || true
+
+killall thermalmonitord 2>/dev/null || true
+exit 0

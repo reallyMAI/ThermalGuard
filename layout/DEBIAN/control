@@ -1,0 +1,10 @@
+Package: com.noct.thermalguard
+Name: ThermalGuard
+Version: 1.0.44
+Architecture: iphoneos-arm
+Description: 温控管家：关闭温度降频、屏幕不因发热变暗、插电按电池温度压 CPU 降温、充电时自动让位保充电、24h 温控记录。带锁存式保护开关与崩溃循环保护。
+Depends: mobilesubstrate (>= 0.10.0), firmware (>= 15.0)
+Conflicts: com.be-huge.insulation, com.axs.cpufree, com.noct.nothrottle
+Maintainer: NOCTIS
+Author: NOCTIS
+Section: Tweaks
