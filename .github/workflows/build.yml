@@ -1,86 +1,381 @@
-
 name: build-deb
+
+# ThermalGuard —— GitHub 云端出包 + 曲线单元测试
+# 本机没有 iOS SDK 也能出 deb；host-tests 在 Linux 上真编译 TGCurve.c 跑断言。
 
 on:
   workflow_dispatch:
+    inputs:
+      scheme:
+        description: "打包方案"
+        type: choice
+        default: "all"
+        options: ["all", "rootless", "rootful", "roothide"]
+      sdk_version:
+        description: "iOS SDK 版本"
+        type: choice
+        default: "16.5"
+        options: ["16.5", "15.6", "14.5"]
+      version:
+        description: "包版本号（留空用 control 里的值）"
+        default: ""
   push:
     tags: ["v*"]
 
+run-name: "ThermalGuard · ${{ inputs.scheme || 'all' }} · SDK ${{ inputs.sdk_version || '16.5' }}"
+
 permissions:
   contents: read
+  actions: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  test:
+  # ------------------------------------------------------------ 纯算法测试
+  host-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: 运行核心单元测试
+      - name: 编译并运行曲线单元测试
         run: |
-          set -e
-          cc -std=c11 -Wall -Wextra -O2 src/TGCurve.c tests/test_curve.c -lm -o /tmp/test_curve
+          set -euo pipefail
+          cc -std=c11 -Wall -Wextra -O2 \
+             src/TGCurve.c tests/test_curve.c -lm -o /tmp/test_curve
           /tmp/test_curve
-          cc -std=c11 -Wall -Wextra -O2 src/TGSafetyCore.c tests/test_guard.c -lm -o /tmp/test_guard
-          /tmp/test_guard
-          cc -std=c11 -Wall -Wextra -O2 src/TGHistoryCore.c tests/test_history.c -lm -o /tmp/test_history
-          /tmp/test_history
-          cc -std=c11 -Wall -Wextra -O2 src/TGSafeBoot.c tests/test_safeboot.c -lm -o /tmp/test_safeboot
-          /tmp/test_safeboot
-      - name: Python 交叉验证
-        run: python3 tests/test_curve_mirror.py
-      - name: plist 语法检查
+      - name: 编译并运行保护开关单元测试
         run: |
-          sudo apt-get install -y libplist-utils
-          find . -name '*.plist' -exec plutil -lint {} \;
+          set -euo pipefail
+          cc -std=c11 -Wall -Wextra -O2 \
+             src/TGSafetyCore.c tests/test_guard.c -lm -o /tmp/test_guard
+          /tmp/test_guard
+      - name: 编译并运行记录核心单元测试
+        run: |
+          set -euo pipefail
+          cc -std=c11 -Wall -Wextra -O2 \
+             src/TGHistoryCore.c tests/test_history.c -lm -o /tmp/test_history
+          /tmp/test_history
+      - name: 编译并运行崩溃循环保护测试
+        run: |
+          set -euo pipefail
+          cc -std=c11 -Wall -Wextra -O2 \
+             src/TGSafeBoot.c tests/test_safeboot.c -lm -o /tmp/test_safeboot
+          /tmp/test_safeboot
+      - name: Python 镜像实现（交叉验证）
+        run: python3 tests/test_curve_mirror.py
+      - name: plist 语法
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends libplist-utils
+          for f in $(find . -name '*.plist'); do
+            echo "== $f"; plutil -lint "$f" || python3 -c "import plistlib,sys;plistlib.load(open(sys.argv[1],'rb'))" "$f"
+          done
+
+  # ------------------------------------------------------------ 矩阵
+  plans:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.mk.outputs.matrix }}
+    steps:
+      - id: mk
+        env:
+          SCHEME: ${{ inputs.scheme || 'all' }}
+        run: |
+          case "$SCHEME" in
+            all)      M='[{"scheme":"rootless","arch":"iphoneos-arm64"},{"scheme":"rootful","arch":"iphoneos-arm"},{"scheme":"roothide","arch":"iphoneos-arm64"}]' ;;
+            rootless) M='[{"scheme":"rootless","arch":"iphoneos-arm64"}]' ;;
+            rootful)  M='[{"scheme":"rootful","arch":"iphoneos-arm"}]' ;;
+            roothide) M='[{"scheme":"roothide","arch":"iphoneos-arm64"}]' ;;
+            *) echo "bad scheme"; exit 1 ;;
+          esac
+          echo "matrix=$M" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: test
+    needs: [plans, host-tests]
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plans.outputs.matrix) }}
     env:
       THEOS: ${{ github.workspace }}/_theos
     steps:
       - uses: actions/checkout@v4
 
-      - name: 安装依赖
+      - name: 装依赖
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y build-essential make perl git curl rsync \
-            zip unzip xz-utils file dpkg fakeroot python3 clang lld libplist-utils
+          sudo apt-get install -y --no-install-recommends \
+            build-essential make perl git curl rsync zip unzip xz-utils file \
+            dpkg fakeroot jq python3 pkg-config libclang-dev lld llvm clang \
+            libplist-utils binutils
+          # 尽量装新版 lld：ld64.lld 的 arm64e 支持靠它
+          sudo apt-get install -y lld-18 llvm-18 2>/dev/null \
+            || sudo apt-get install -y lld-17 llvm-17 2>/dev/null \
+            || echo "::warning::没有 lld-17/18，用仓库自带 lld"
+          # 注意：Ubuntu 官方源里没有 ldid，不要在这里 apt install 后只打 warning。
+          # ldid 由下一步单独装，装不上就直接失败（否则打包阶段才炸，日志更难读）。
 
-      - name: 安装 ldid
+      - name: 安装 ldid（签名必需，装不上立刻失败）
         run: |
+          set -euo pipefail
+          if command -v ldid >/dev/null 2>&1; then
+            echo "已存在: $(command -v ldid)"
+            ldid -h 2>&1 | head -2 || true
+            exit 0
+          fi
+
+          # 官方预编译 Linux 二进制（ProcursusTeam/ldid）。
+          # 不用 brew：theos/ldid 这个 tap 并不存在，brew install 会 404。
           VER="v2.1.5-procursus7"
-          sudo curl -fL --retry 3 \
-            -o /usr/local/bin/ldid \
-            "https://github.com/ProcursusTeam/ldid/releases/download/${VER}/ldid_linux_x86_64"
+          URL="https://github.com/ProcursusTeam/ldid/releases/download/${VER}/ldid_linux_x86_64"
+          echo "下载 $URL"
+          sudo curl -fL --retry 3 --retry-delay 2 -o /usr/local/bin/ldid "$URL"
           sudo chmod 0755 /usr/local/bin/ldid
+          hash -r
 
-      - name: 安装 Theos
+          command -v ldid
+          ldid -h 2>&1 | head -3 || true
+          test -x /usr/local/bin/ldid
+
+      - name: 缓存 theos
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.THEOS }}
+          key: theos-${{ matrix.scheme }}-v2
+
+      - name: 铺 theos
         run: |
-          git clone --depth 1 --recurse-submodules --shallow-submodules \
-            https://github.com/theos/theos.git "$THEOS"
+          set -euo pipefail
+          REPO="theos/theos"
+          [ "${{ matrix.scheme }}" = "roothide" ] && REPO="roothide/theos"
+          if [ ! -f "$THEOS/makefiles/common.mk" ]; then
+            rm -rf "$THEOS"
+            git clone --depth 1 --recurse-submodules --shallow-submodules \
+              "https://github.com/$REPO.git" "$THEOS"
+          fi
+          ( cd "$THEOS" && git submodule update --init --depth 1 --recursive ) || true
+          test -f "$THEOS/bin/logos.pl"
 
-      - name: 安装 iOS SDK
+      - name: 自举 Linux 工具链（自动挑支持 arm64e 的 ld64.lld）
         run: |
-          mkdir -p "$THEOS/sdks"
-          curl -fL --retry 3 -o /tmp/sdk.tar.xz \
-            "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
-          tar xJf /tmp/sdk.tar.xz -C "$THEOS/sdks"
+          set -euo pipefail
+          BIN="$THEOS/toolchain/linux/iphone/bin"
+          mkdir -p "$BIN"
 
-      - name: 构建安装包
+          # 收集候选 ld64.lld：版本号大的优先；但所有发行版（≤21.x）都缺 arm64e 的
+          # AUTHENTICATED_POINTER reloc 支持，探针会如实否决，见 probe_arm64e 注释
+          CANDS=()
+          for v in 20 19 18 17 16 15; do
+            for p in "/usr/lib/llvm-$v/bin/ld64.lld" "/usr/local/bin/ld64.lld-$v"; do
+              [ -x "$p" ] && CANDS+=("$p")
+            done
+            command -v "ld64.lld-$v" >/dev/null 2>&1 && CANDS+=("$(command -v "ld64.lld-$v")")
+          done
+          command -v ld64.lld >/dev/null 2>&1 && CANDS+=("$(command -v ld64.lld)")
+          for p in $(ls /usr/lib/llvm-*/bin/ld64.lld 2>/dev/null); do CANDS+=("$p"); done
+          [ ${#CANDS[@]} -gt 0 ] || { echo "::error::找不到 ld64.lld（apt install lld）"; exit 1; }
+
+          # 探测：能不能链出 arm64e 的 Mach-O
+          probe_arm64e() {
+            local ld="$1" tmp
+            tmp=$(mktemp -d)
+            # 探针必须是 ObjC 源码：arm64e 下 @"..." 的 CFConstantString isa 指针
+            # 带 ARM64_RELOC_AUTHENTICATED_POINTER (r_type=11)。ld64.lld 直到 21.x
+            # （含 18/17，2026-11 才进 LLVM main，PR #234002）都不认识它，链接时
+            # 报 "INVALID relocation has width 8 bytes, but must be 0 bytes"。
+            # 之前只放一个 int 全局变量，探不出这个坑，CI 探测假通过。
+            printf '%s\n' 'id tg_probe_fn(void) { return @"tg_probe_str"; }' > "$tmp/p.m"
+            /usr/bin/clang -target arm64e-apple-ios15.0 -c "$tmp/p.m" \
+              -o "$tmp/p.o" >/dev/null 2>&1 || return 1
+            # 同样避开 SIGPIPE：strings | grep -q 命中后 strings 会被 SIGPIPE 杀掉，
+            # pipefail 下会误判探针失败。先落到变量再比对。
+            local syms
+            syms=$(strings "$tmp/p.o")
+            case "$syms" in *cfstring*) ;; *) return 1 ;; esac
+            "$ld" -arch arm64e -platform_version ios 15.0 16.5 -dylib \
+                  -undefined dynamic_lookup -o "$tmp/p.dylib" "$tmp/p.o" >"$tmp/log" 2>&1 || true
+            if grep -qi "unsupported -arch\|unknown arch\|missing or unsupported" "$tmp/log"; then
+              return 1
+            fi
+            if grep -qi "INVALID relocation" "$tmp/log"; then
+              echo "    探针输出：该 ld64.lld 不支持 ARM64_RELOC_AUTHENTICATED_POINTER"
+              head -2 "$tmp/log" | sed 's/^/      /'
+              return 1
+            fi
+            return 0
+          }
+
+          CHOSEN=""
+          ARM64E=0
+          for c in "${CANDS[@]}"; do
+            [ -z "$CHOSEN" ] && CHOSEN="$c"
+            if probe_arm64e "$c"; then
+              CHOSEN="$c"; ARM64E=1
+              echo "支持 arm64e: $c"
+              break
+            else
+              echo "不支持 arm64e: $c"
+              tmp=$(mktemp -d); printf 'id tg_probe_fn(void) { return @"s"; }\n' > "$tmp/p.m"
+              /usr/bin/clang -target arm64e-apple-ios15.0 -c "$tmp/p.m" -o "$tmp/p.o" 2>/dev/null || true
+              [ -f "$tmp/p.o" ] && "$c" -arch arm64e -platform_version ios 15.0 16.5 -dylib \
+                 -undefined dynamic_lookup -o "$tmp/p.dylib" "$tmp/p.o" 2>&1 | head -2 | sed 's/^/    /' || true
+            fi
+          done
+
+          echo "LINKER=$CHOSEN"
+          echo "ARM64E_SUPPORTED=$ARM64E"
+          "$CHOSEN" --version 2>&1 | head -2 || true
+          echo "TG_LINKER=$CHOSEN" >> "$GITHUB_ENV"
+          echo "TG_ARM64E=$ARM64E" >> "$GITHUB_ENV"
+
+          if [ "$ARM64E" = "1" ]; then
+            echo "链接器支持 arm64e → 将编 arm64 + arm64e"
+          else
+            echo "::warning::所选链接器不支持 arm64e，本次只编 arm64（arm64 二进制在 arm64e 设备上可运行）"
+          fi
+
+          # clang 用「类型名」-fuse-ld=lld，靠 PATH 里的 ld64.lld 找到它
+          sudo ln -sf "$CHOSEN" /usr/local/bin/ld64.lld
+          printf '%s\n' '#!/bin/sh' 'exec /usr/bin/clang -fuse-ld=lld "$@"' > "$BIN/clang"
+          chmod 0755 "$BIN/clang"
+          ln -sf clang "$BIN/clang++"
+          ln -sf "$CHOSEN" "$BIN/ld"
+
+          if command -v llvm-lipo >/dev/null 2>&1; then
+            ln -sf "$(command -v llvm-lipo)" "$BIN/lipo"
+            echo "LIPO=$(command -v llvm-lipo)"
+          else
+            for f in /usr/lib/llvm-*/bin/llvm-lipo; do
+              [ -x "$f" ] && ln -sf "$f" "$BIN/lipo" && echo "LIPO=$f" && break
+            done
+          fi
+          [ -e "$BIN/lipo" ] || { echo "::warning::没有 llvm-lipo，多架构无法合并"; echo "TG_NO_LIPO=1" >> "$GITHUB_ENV"; }
+
+          # strip 不需要：构建时用 STRIP=0 关掉剥离（GNU strip 不认 Mach-O）
+          cat "$BIN/clang"
+
+      - name: 铺 SDK
+        env:
+          SDK_VERSION: ${{ inputs.sdk_version || '16.5' }}
+          SDKS_TAG: master-146e41f
         run: |
-          set -e
-          chmod 0755 layout/DEBIAN/postinst
-          chmod 0644 layout/DEBIAN/control
-          make package FINALPACKAGE=1 \
-            ARCHS="arm64" \
-            THEOS_PACKAGE_SCHEME=rootless \
-            THEOS_PACKAGE_ARCH=iphoneos-arm64 \
-            STRIP=0 OPTFLAG=-O2 \
-            THEOS_PLATFORM_DEB_COMPRESSION_TYPE=gzip
+          set -euo pipefail
+          SDK="iPhoneOS${SDK_VERSION}.sdk"
+          if [ ! -d "$THEOS/sdks/$SDK" ]; then
+            mkdir -p "$THEOS/sdks"
+            curl -fL --retry 3 -o /tmp/sdk.tar.xz \
+              "https://github.com/theos/sdks/releases/download/${SDKS_TAG}/${SDK}.tar.xz"
+            tar xJf /tmp/sdk.tar.xz -C "$THEOS/sdks"
+          fi
+          ls -d "$THEOS/sdks/$SDK"
 
-      - name: 上传构建产物
+      - name: 覆盖版本号
+        if: ${{ inputs.version != '' }}
+        env:
+          V: ${{ inputs.version }}
+        # 必须用 block scalar：这行里面的 "Version: ${V}" 含「冒号+空格」，
+        # 若写成 run: xxx 的纯标量，YAML 会在冒号处切断并报语法错误。
+        run: |
+          set -euo pipefail
+          sed -i -E "s/^Version:.*/Version: ${V}/" layout/DEBIAN/control
+          grep '^Version:' layout/DEBIAN/control
+
+      - name: 链接环境自检
+        run: |
+          set -uo pipefail
+          echo '=== 链接器 ==='
+          ls -l "$THEOS/toolchain/linux/iphone/bin/ld" || true
+          "$THEOS/toolchain/linux/iphone/bin/ld" --version 2>&1 | head -3 || true
+          echo
+          echo '=== theos 自带的库（找 libsubstrate / ellekit）==='
+          ls -l "$THEOS/vendor/lib" 2>/dev/null || echo "vendor/lib 不存在"
+          ls -l "$THEOS/lib" 2>/dev/null | head -10 || true
+          echo
+          echo '=== 注入库 ==='
+          find "$THEOS" -maxdepth 4 -name "libsubstrate*" -o -maxdepth 4 -name "*ellekit*" 2>/dev/null | head -10 || true
+          echo
+          echo '=== ldid ==='
+          command -v ldid && ldid -h 2>&1 | head -2 || { echo "::error::ldid 不见了"; exit 1; }
+
+      - name: 构建
+        run: |
+          set -euo pipefail
+
+          # GitHub 网页上传会把所有文件存成 0644，可执行位丢失 →
+          # dpkg 打包时会报 "maintainer script 'postinst' has bad permissions 644"。
+          # 这里强制修正，不依赖仓库里记录的 mode。
+          chmod 0644 layout/DEBIAN/control || true
+          chmod 0755 layout/DEBIAN/postinst || true
+          chmod 0755 layout/DEBIAN/prerm layout/DEBIAN/postrm 2>/dev/null || true
+          ls -l layout/DEBIAN/
+
+          if [ "${TG_ARM64E:-0}" = "1" ] && [ "${TG_NO_LIPO:-0}" != "1" ]; then
+            ARCHS_SEL="arm64 arm64e"
+          else
+            ARCHS_SEL="arm64"
+          fi
+          echo "ARCHS=$ARCHS_SEL  LINKER=${TG_LINKER:-?}"
+
+          MAKE_ARGS=(package FINALPACKAGE=1 ARCHS="$ARCHS_SEL"
+                     THEOS_PACKAGE_ARCH="${{ matrix.arch }}"
+                     STRIP=0 OPTFLAG=-O2)
+          if [ "${{ matrix.scheme }}" != "rootful" ]; then
+            MAKE_ARGS+=(THEOS_PACKAGE_SCHEME="${{ matrix.scheme }}")
+          fi
+          make clean || true
+          make "${MAKE_ARGS[@]}" 2>&1 | tee build.log
+          ls -l packages/
+
+      - name: 包完整性自检
+        run: |
+          # 注意：这里绝不能用 set -o pipefail 配 `grep -q`。
+          #   dpkg-deb -c "$deb" | grep -q ...  → grep 命中后立即退出，
+          #   dpkg-deb 继续写管道收到 SIGPIPE（tar: stdout: write error），
+          #   退出码 2，pipefail 把整条管道判为失败 → 误报「缺 dylib」。
+          #   先把清单落到文件，再在文件上 grep，彻底避开 SIGPIPE。
+          # （上一个版本就是这么假失败的：deb 明明打出来了。）
+          set -eu
+
+          shopt -s nullglob
+          debs=(packages/*.deb)
+          [ ${#debs[@]} -gt 0 ] || { echo "::error::packages/ 里没有 deb"; exit 1; }
+
+          for deb in "${debs[@]}"; do
+            echo "===== $deb"
+            dpkg-deb -I "$deb"
+            dpkg-deb -c "$deb" > /tmp/deb-list.txt
+            cat /tmp/deb-list.txt
+          done
+
+          deb="${debs[0]}"
+          dpkg-deb -c "$deb" > /tmp/deb-list.txt
+
+          need() {
+            if grep -q "$1" /tmp/deb-list.txt; then
+              echo "OK   $1"
+            else
+              echo "::error::包里缺 $1"; exit 1
+            fi
+          }
+          need "DynamicLibraries/ThermalGuard.dylib"
+          need "DynamicLibraries/ThermalGuard.plist"
+          need "Library/PreferenceBundles/ThermalGuardPrefs.bundle"
+          need "Library/PreferenceLoader/Preferences/ThermalGuardPrefs.plist"
+
+      - name: 失败留日志
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ThermalGuard-deb
+          name: build-log-${{ matrix.scheme }}
+          path: build.log
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ThermalGuard-${{ matrix.scheme }}
           path: packages/*.deb
+          if-no-files-found: error
           retention-days: 30

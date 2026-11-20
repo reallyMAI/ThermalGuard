@@ -1,0 +1,101 @@
+name: build-deb-macos
+
+# macOS runner：Xcode 的 ld64 原生支持 arm64e 的 AUTHENTICATED_POINTER，
+# 因此这里能出 arm64 + arm64e 双架构（Ubuntu 的 ld64.lld 不可以）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      scheme:
+        description: "打包方案"
+        type: choice
+        default: "roothide"
+        options: ["rootless", "rootful", "roothide"]
+      archs:
+        description: "架构"
+        type: choice
+        default: "arm64 arm64e"
+        options: ["arm64 arm64e", "arm64", "arm64e"]
+  push:
+    tags: ["v*"]
+
+run-name: "ThermalGuard macOS · ${{ inputs.scheme || 'roothide' }} · ${{ inputs.archs || 'arm64 arm64e' }}"
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: 纯 C 单元测试
+        run: |
+          set -euo pipefail
+          for pair in "TGCurve:test_curve" "TGSafetyCore:test_guard" "TGHistoryCore:test_history" "TGSafeBoot:test_safeboot"; do
+            src="${pair%%:*}"; test="${pair##*:}"
+            cc -std=c11 -Wall -Wextra -O2 "src/$src.c" "tests/$test.c" -lm -o "/tmp/$test"
+            "/tmp/$test"
+          done
+      - name: Python 镜像测试
+        run: python3 tests/test_curve_mirror.py
+
+  build:
+    needs: host-tests
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 theos
+        run: |
+          set -euo pipefail
+          bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+          ls "$HOME/theos/makefiles"
+
+      - name: 构建
+        env:
+          SCHEME: ${{ inputs.scheme || 'roothide' }}
+          ARCHS_SEL: ${{ inputs.archs || 'arm64 arm64e' }}
+        run: |
+          set -euo pipefail
+          chmod 0755 layout/DEBIAN/postinst
+          chmod 0644 layout/DEBIAN/control
+          make clean || true
+          # Architecture 统一用 iphoneos-arm64e（与本地构建保持一致）。
+          # dylib 本身是 fat arm64+arm64e，A12+ 的 arm64e 设备照常注入。
+          make package FINALPACKAGE=1 ARCHS="$ARCHS_SEL" \
+               THEOS_PACKAGE_SCHEME="$SCHEME" STRIP=0 OPTFLAG=-O2 \
+               THEOS_PACKAGE_ARCH=iphoneos-arm64e
+          ls -l packages/
+
+      - name: 包完整性自检
+        run: |
+          set -eu
+          shopt -s nullglob
+          debs=(packages/*.deb)
+          [ ${#debs[@]} -gt 0 ] || { echo "::error::没有产出 deb"; exit 1; }
+          deb="${debs[0]}"
+          dpkg-deb -c "$deb" > /tmp/deb-list.txt || true
+          dpkg-deb -I "$deb" || true
+          need() { grep -q "$1" /tmp/deb-list.txt && echo "OK $1" || { echo "::error::缺 $1"; exit 1; }; }
+          need "ThermalGuard.dylib"
+          need "ThermalGuard.plist"
+          need "ThermalGuardPrefs.bundle"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ThermalGuard-macos
+          path: packages/*.deb
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 架构自检
+        run: |
+          set -euo pipefail
+          deb=$(ls packages/*.deb | head -1)
+          rm -rf /tmp/x && mkdir -p /tmp/x
+          dpkg-deb -x "$deb" /tmp/x
+          dylib=$(find /tmp/x -name 'ThermalGuard.dylib' | head -1)
+          echo "dylib: $dylib"
+          lipo -info "$dylib"
