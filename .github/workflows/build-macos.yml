@@ -74,19 +74,63 @@ jobs:
           xcodebuild -version || true
           xcrun --sdk iphoneos --show-sdk-path || true
 
-      - name: 安装 theos
+      - name: 安装 theos（不用 install-theos：它依赖 brew，brew 已放弃 Intel macOS）
+        env:
+          THEOS: ${{ github.workspace }}/_theos
         run: |
           set -euo pipefail
-          bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
-          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
-          ls "$HOME/theos/makefiles"
+          # install-theos 内部会 brew link 一堆依赖。Homebrew 从 2026-09 起
+          # 不再支持 Intel x86_64 macOS，brew link 直接 exit 3。
+          # 改成和 Ubuntu 侧一致：git clone + 自己铺 SDK + 官方 ldid 二进制。
+          rm -rf "$THEOS"
+          git clone --depth 1 --recurse-submodules --shallow-submodules \
+            https://github.com/theos/theos.git "$THEOS"
+          ( cd "$THEOS" && git submodule update --init --depth 1 --recursive ) || true
+          test -f "$THEOS/bin/logos.pl"
+          test -d "$THEOS/makefiles/targets/Darwin"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          ls "$THEOS/makefiles" | head -5
+
+      - name: 铺 iOS SDK
+        env:
+          THEOS: ${{ github.workspace }}/_theos
+          SDK_VERSION: "16.5"
+          SDKS_TAG: master-146e41f
+        run: |
+          set -euo pipefail
+          SDK="iPhoneOS${SDK_VERSION}.sdk"
+          if [ ! -d "$THEOS/sdks/$SDK" ]; then
+            mkdir -p "$THEOS/sdks"
+            curl -fL --retry 3 -o /tmp/sdk.tar.xz \
+              "https://github.com/theos/sdks/releases/download/${SDKS_TAG}/${SDK}.tar.xz"
+            tar -xJf /tmp/sdk.tar.xz -C "$THEOS/sdks" \
+              || python3 -c "import tarfile,sys; tarfile.open('/tmp/sdk.tar.xz').extractall(sys.argv[1])" "$THEOS/sdks"
+          fi
+          ls -d "$THEOS/sdks/$SDK"
+
+      - name: 装 ldid（官方预编译二进制，不依赖 brew）
+        run: |
+          set -euo pipefail
+          if command -v ldid >/dev/null 2>&1; then
+            echo "已存在: $(command -v ldid)"; exit 0
+          fi
+          VER="v2.1.5-procursus8"
+          URL="https://github.com/ProcursusTeam/ldid/releases/download/${VER}/ldid_macosx_x86_64"
+          sudo curl -fL --retry 3 -o /usr/local/bin/ldid "$URL"
+          sudo chmod 0755 /usr/local/bin/ldid
+          hash -r
+          command -v ldid
+          ldid -h 2>&1 | head -2 || true
 
       - name: 构建
         env:
+          THEOS: ${{ github.workspace }}/_theos
           SCHEME: ${{ inputs.scheme || 'roothide' }}
           ARCHS_SEL: ${{ inputs.archs || 'arm64 arm64e' }}
         run: |
           set -euo pipefail
+          test -f "$THEOS/bin/logos.pl" || { echo "::error::THEOS 没铺好: $THEOS"; exit 1; }
+          echo "THEOS=$THEOS"
           chmod 0755 layout/DEBIAN/postinst
           chmod 0644 layout/DEBIAN/control
           make clean || true
