@@ -44,7 +44,7 @@ jobs:
 
   build:
     needs: host-tests
-    # 用 macos-15-intel（Intel x86_64）。
+    # 用 macos-16
     #
     # 两个历史坑：
     #   1) macos-14 被解析成 Apple Silicon 机型（macos-14-arm64-us-default），
