@@ -26,7 +26,9 @@ permissions:
 
 jobs:
   host-tests:
-    runs-on: macos-14
+    # 纯 C 测试，不需要 macOS。放 ubuntu 省 macOS 配额，也避开
+    # 「macos-14 解析成 arm64 机型不可用」这类计划限制。
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: 纯 C 单元测试
@@ -42,9 +44,26 @@ jobs:
 
   build:
     needs: host-tests
-    runs-on: macos-14
+    # 用 macos-13（Intel x86_64）而不是 macos-14。
+    # 报错 "The configuration 'macos-14-arm64-us-default' is not supported"
+    # 是因为 macos-14 被解析到了 Apple Silicon 机型，该机型在个人/私有仓库
+    # 计划下不可用。macos-13 是 Intel，所有计划都能跑，而 ld64 是交叉链接器，
+    # 在 Intel Mac 上照样能链出 arm64e 切片。
+    runs-on: macos-13
     steps:
       - uses: actions/checkout@v4
+
+      - name: 选择完整 Xcode（theos 不能只用 Command Line Tools）
+        run: |
+          set -euo pipefail
+          # runner 默认可能指向 CommandLineTools，theos 会报
+          # "Xcode, not just the Command Line Tools, is required"
+          if [ -d /Applications/Xcode.app ]; then
+            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          fi
+          xcode-select -p
+          xcodebuild -version || true
+          xcrun --sdk iphoneos --show-sdk-path || true
 
       - name: 安装 theos
         run: |
