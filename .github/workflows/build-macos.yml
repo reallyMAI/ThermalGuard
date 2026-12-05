@@ -58,7 +58,7 @@ jobs:
     #   macos-26-intel  macOS 26 GA 的 x64 标签，更新但 theos 兼容性未验证
     # 选 Intel 而不是 ARM 不影响产物架构：ld64 是交叉链接器，
     # 在 Intel 机器上照样能链出 arm64e 切片。
-    runs-on: macos-16
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
