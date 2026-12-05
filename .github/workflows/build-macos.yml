@@ -189,9 +189,15 @@ jobs:
           # macOS 不自带 lzma，而 theos 默认用 lzma 压 data.tar。
           # 不覆盖就会报 `open2: exec of lzma -c9 failed`。
           # dpkg 对 gzip 完全兼容，只是包略大一点。
+          # SDKVERSION 必须显式钉住：
+          # TARGET 里写的是 `latest`，而 macOS runner 装了完整 Xcode，
+          # latest 会解析到 Xcode 自带的 iPhoneOS SDK（iOS 17/18），
+          # 那个 SDK 的 System/Library/PrivateFrameworks 里没有 Preferences.tbd，
+          # 于是面板 bundle 链接时报 `framework 'Preferences' not found`。
+          # 钉成 16.5 就只用我们下载进 _theos/sdks 的那份。
           make package FINALPACKAGE=1 ARCHS="$ARCHS_SEL" \
                THEOS_PACKAGE_SCHEME="$SCHEME" STRIP=0 OPTFLAG=-O2 \
-               THEOS_PACKAGE_ARCH=iphoneos-arm64e \
+               THEOS_PACKAGE_ARCH=iphoneos-arm64e SDKVERSION=16.5 \
                _THEOS_PLATFORM_DPKG_DEB_COMPRESSION=gzip
           ls -l packages/
 
