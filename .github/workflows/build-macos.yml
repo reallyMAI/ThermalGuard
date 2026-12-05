@@ -49,7 +49,7 @@ jobs:
     # 是因为 macos-14 被解析到了 Apple Silicon 机型，该机型在个人/私有仓库
     # 计划下不可用。macos-13 是 Intel，所有计划都能跑，而 ld64 是交叉链接器，
     # 在 Intel Mac 上照样能链出 arm64e 切片。
-    runs-on: macos-13
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
