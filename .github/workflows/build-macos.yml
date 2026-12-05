@@ -44,12 +44,21 @@ jobs:
 
   build:
     needs: host-tests
-    # 用 macos-13（Intel x86_64）而不是 macos-14。
-    # 报错 "The configuration 'macos-14-arm64-us-default' is not supported"
-    # 是因为 macos-14 被解析到了 Apple Silicon 机型，该机型在个人/私有仓库
-    # 计划下不可用。macos-13 是 Intel，所有计划都能跑，而 ld64 是交叉链接器，
-    # 在 Intel Mac 上照样能链出 arm64e 切片。
-    runs-on: macos-15
+    # 用 macos-15-intel（Intel x86_64）。
+    #
+    # 两个历史坑：
+    #   1) macos-14 被解析成 Apple Silicon 机型（macos-14-arm64-us-default），
+    #      私有仓库/个人计划调度不到 → "configuration is not supported"
+    #   2) macos-13 已于 2025-12-04 正式退役。GitHub 对**已退役的 label
+    #      不报错**，而是永远排队等一个不存在的 runner —— 表现就是
+    #      "Waiting for a runner to pick up this job..." 一直不动。
+    #
+    # 当前可用的 Intel macOS runner：
+    #   macos-15-intel  可用到 2027-08（x86_64 最后一款长期镜像）
+    #   macos-26-intel  macOS 26 GA 的 x64 标签，更新但 theos 兼容性未验证
+    # 选 Intel 而不是 ARM 不影响产物架构：ld64 是交叉链接器，
+    # 在 Intel 机器上照样能链出 arm64e 切片。
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
