@@ -1,4 +1,4 @@
-TARGET = iphone:clang:latest:15.0
+TARGET = iphone:clang:16.5:15.0
 # 与主 tweak 一致（arm64e 见根 Makefile 注释）；CI 会用命令行 ARCHS 覆盖
 ARCHS = arm64 arm64e
 include $(THEOS)/makefiles/common.mk
