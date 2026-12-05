@@ -60,7 +60,7 @@ static NSString *const kDefaultsPath =
         _mode            = TGModeBalanced;
         _antiThrottle    = NO;
         _antiDim         = NO;
-        _chargeCurve     = YES;   // 面板不再提供开关，功能默认开启（插电按电池温度压 CPU）
+        _chargeCurve     = NO;    // 与 reload 的默认值保持一致（面板已提供开关）
         _chargeCapW      = 0;
         _safeValve       = YES;
         _safeValveC      = 68.0;
@@ -240,7 +240,7 @@ static NSDictionary *tg_read_plist(NSString *path) {
     self.enabled      = tg_bool(d, CFSTR("enabled"), YES);
     self.antiThrottle = tg_bool(d, CFSTR("antiThrottle"), NO);
     self.antiDim      = tg_bool(d, CFSTR("antiDim"), NO);
-    self.chargeCurve  = tg_bool(d, CFSTR("chargeCurve"), NO);
+    self.chargeCurve  = tg_bool(d, CFSTR("chargeCurve"), NO);   // 默认关：装完不吃惊
     self.safeValve    = tg_bool(d, CFSTR("keepSafeValve"), YES);
     self.safeValveC   = tg_dbl(d, CFSTR("safeValveCelsius"), 68.0);
 
@@ -338,15 +338,22 @@ static NSDictionary *tg_read_plist(NSString *path) {
     TGInfo(@"手动恢复请求已消费");
 }
 
+// 三个功能开关各自独立生效，不再被「总开关」或「模式」串联。
+// 之前的历史包袱：curve/throttle 还要 mode 匹配、三个都要 enabled=YES，
+// 结果就是用户必须同时拨对两个甚至三个开关功能才会动 —— 面板上看起来是坏的。
+// 现在的语义：
+//   chargeCurve  → 只管充电功率曲线
+//   antiThrottle → 只管降频
+//   antiDim      → 只管降亮度
+// 总开关 enabled 改成「批量开关」（面板里一键全开/全关），不再是使能前提。
 - (BOOL)curveActive {
-    return self.enabled && self.chargeCurve &&
-           (self.mode == TGModeBalanced || self.mode == TGModeCharge);
+    return self.chargeCurve;
 }
 
 // 手动档位优先级高于曲线：用户明确选了档位就照做，不再按温度算。
 // 唯一例外是 Pause 之外的档位仍受安全阀与保护开关约束（在 Tweak.x 处理）。
 - (BOOL)manualChargeModeActive {
-    return self.enabled && self.chargeModeEnabled && self.chargeMode != TGChargeModeAuto;
+    return self.chargeModeEnabled && self.chargeMode != TGChargeModeAuto;
 }
 
 double TGChargeModeWatts(TGChargeMode m) {
@@ -364,12 +371,17 @@ double TGChargeModeWatts(TGChargeMode m) {
 }
 
 - (BOOL)throttleActive {
-    return self.enabled && self.antiThrottle &&
-           (self.mode == TGModeBalanced || self.mode == TGModeFull);
+    return self.antiThrottle;
 }
 
 - (BOOL)dimActive {
-    return self.enabled && self.antiDim;
+    return self.antiDim;
+}
+
+// 「总开关」的新语义：批量写的目标值。
+// 面板拨动它时会把下面所有功能开关一次性写成同一个值。
+- (BOOL)anyFeatureActive {
+    return self.antiThrottle || self.antiDim || self.chargeCurve;
 }
 
 @end

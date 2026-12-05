@@ -65,21 +65,4 @@
 - (void)updateThermalNotification:(id)a;
 @end
 
-#pragma mark - HidSensors
-
-@interface TGHidSensors : NSObject
-- (void)handleTemperatureEvent:(int)code service:(id)svc;
-@end
-
-#pragma mark - CPMSHelper
-
-@interface TGCPMSHelper : NSObject
-+ (id)sharedInstance;
-- (unsigned)getMaxPowerForComponent:(int)comp;
-- (unsigned)getMinPowerForComponent:(int)comp;
-- (int)readReleaseRateForAllComponents;
-- (id)getReleaseRateForComponent:(id)comp;
-- (id)getBatteryServiceSuggestion:(id)a;
-@end
-
 #endif

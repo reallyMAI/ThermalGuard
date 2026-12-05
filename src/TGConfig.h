@@ -45,6 +45,11 @@ double TGChargeModeWatts(TGChargeMode m);
 @property (atomic, readonly) BOOL     enabled;
 @property (atomic, readonly) TGMode   mode;
 
+// 每个功能开关自己说了算：curveActive/throttleActive/dimActive 只受对应开关影响，
+// 不再被 enabled 或 mode 串联。enabled 改成「批量开关」（面板一键全开/全关）。
+// anyFeatureActive = 三个里任意一个开着（给状态展示用）。
+@property (atomic, readonly) BOOL     anyFeatureActive;
+
 // 1) 防降频 / 2) 防暗屏
 @property (atomic, readonly) BOOL     antiThrottle;
 @property (atomic, readonly) BOOL     antiDim;

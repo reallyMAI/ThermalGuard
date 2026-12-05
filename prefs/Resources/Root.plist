@@ -8,9 +8,10 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>ThermalGuard</string>
+			<string>这是批量开关：一次把所有功能打开或关闭。
+下面每个功能都能单独拨，开单项不需要先开这里。</string>
 			<key>label</key>
-			<string>总开关</string>
+			<string>批量开关</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -22,13 +23,13 @@
 			<key>key</key>
 			<string>enabled</string>
 			<key>label</key>
-			<string>启用 ThermalGuard</string>
+			<string>一键全开 / 全关</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>直接读硬件，不依赖插件状态。</string>
+			<string>直接读硬件，不依赖插件的状态文件。</string>
 			<key>label</key>
 			<string>实时状态</string>
 		</dict>
@@ -56,9 +57,10 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>防止系统因发热降频。代价是机身更热。</string>
+			<string>防止系统因发热降低 CPU 频率。
+代价是同样负载下机身更热、更耗电。单独拨它即可生效。</string>
 			<key>label</key>
-			<string>① 防降频</string>
+			<string>① 防降频（独立生效）</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -76,9 +78,10 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>防止系统因过热自动调暗屏幕。</string>
+			<string>防止系统在高温时压低屏幕最大亮度。
+单独拨它即可生效，不需要开总开关。</string>
 			<key>label</key>
-			<string>② 防温控暗屏</string>
+			<string>② 防暗屏（独立生效）</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -98,7 +101,7 @@
 			<key>footerText</key>
 			<string>屏蔽「粘贴自：xxx」这类系统横幅。</string>
 			<key>label</key>
-			<string>③ 系统横幅</string>
+			<string>③ 系统横幅（独立生效）</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -116,9 +119,32 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>每 30 秒一条，保留最近 4 小时。</string>
+			<string>插电时按电池温度压低充电功率：27W 线性降到 15W 地板。
+电池高温时充电会变慢，机身温度更低。单独拨它即可生效。</string>
 			<key>label</key>
-			<string>⑤ 温控记录</string>
+			<string>④ 充电曲线（独立生效）</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.noct.thermalguard/settingsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>key</key>
+			<string>chargeCurve</string>
+			<key>label</key>
+			<string>按温度降低充电功率</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>每 30 秒记一条温度/功率样本，只用来看曲线走势，不影响其他功能。</string>
+			<key>label</key>
+			<string>⑤ 温控记录（只读，不影响性能）</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -174,9 +200,10 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>SoC 到设定温度立即交还系统，降温后自动恢复。</string>
+			<string>安全阀：SoC 到设定温度立刻把控制权交还系统，降温后自动恢复。
+这是「瞬时」保护，不是锁存跳闸。</string>
 			<key>label</key>
-			<string>温度保护</string>
+			<string>温度保护（安全阀）</string>
 		</dict>
 		<dict>
 			<key>cell</key>

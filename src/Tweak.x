@@ -15,7 +15,7 @@
 //      b) 写完要能回读确认 → 写失败立刻回滚，不假装成功
 //      c) 温度抖 → EMA + 死区 + 斜率限制（TGCurve）
 //
-#define TG_VERSION @"1.0.44"   // 与 control 的 Version 保持一致
+#define TG_VERSION @"1.0.49"   // 与 control 的 Version 保持一致
 
 #import <substrate.h>
 #import <objc/runtime.h>
@@ -37,7 +37,6 @@
 #import "TGHistory.h"
 #import "TGSafeBoot.h"
 
-static NSArray *tg_cpufree_probe(void);
 
 // CPU Free 对齐用的 hook 计数（键 = 方法名，值 = 命中次数）
 static volatile int   g_stateSeenRaw = -1;   // 系统最后一次要求的热状态
@@ -67,12 +66,21 @@ static void tg_cf_hit(NSString *name) {
 static volatile BOOL     g_valveOpen = NO;
 
 // 防暗屏命中计数（写进状态文件，用来证明 hook 真的被调用到）
-static volatile int32_t  g_dimBlockCount  = 0;   // 成功拦下的发送次数
-static volatile int32_t  g_dimCallCount   = 0;   // 方法被调用的总次数
+static volatile int32_t  g_dimBlockCount  = 0;   // 防暗屏生效次数（plist 补丁 + 亮度键拦截合计）
 static volatile int32_t  g_plistSeen      = 0;   // 看到热控 plist 的次数
 static volatile int32_t  g_plistPatched   = 0;   // 真正改了内容的次数
 static volatile int32_t  g_plistGateOff   = 0;   // 因开关/状态未就绪而跳过的次数
 static volatile int32_t  g_flatKeys       = 0;   // 真正被拉平的亮度阶梯条目数
+static volatile int32_t  g_cpmsOptOut     = 0;   // 给背光组件关掉 CPMS 协商的次数
+// ③ 背光属性写入拦截（iOS 16.5 真正的降亮度落点）
+// 实测 thermalmonitord 直接通过 IOKit 属性写入把背光上限压下去：
+//   属性名含 "BrightnessWeakCap" / "Backlight - Brightness level cap" /
+//   "Backlight - soft cap" / "IOMFBBrightnessLevel"，值来自
+//   backlightComponentControl 的 BacklightBrightness 阶梯表。
+// CPU Free 5.2.0 也是这么做的（MSHookFunction(IOServiceSetProperty) 后按
+// 属性名匹配 brightness/backlight/displaystatus）。这里照同一落点处理。
+static volatile int32_t  g_bkWriteSeen   = 0;   // 见过的亮度类属性写入次数
+static volatile int32_t  g_bkWriteBlock  = 0;   // 被拦下的次数
 static volatile BOOL     g_charging  = NO;   // 系统认为正在充电（会因限流变成 false）
 static volatile BOOL     g_pluggedIn = NO;   // 插着电源（限流判断只认这个）
 static dispatch_source_t g_timer     = NULL;
@@ -112,7 +120,7 @@ static void tg_recent_push(double bat, double die, NSInteger allowed,
 
 static NSInteger tg_allowed_mhz(void) {
     TGConfig *c = TGConfig.shared;
-    if (!c.enabled) return -1;
+    // 不再看「总开关」：每个功能开关自己说了算（见 TGConfig.m 的说明）
     if (g_valveOpen) return -1;
     if (tg_charge_priority_release()) return -1;   // 插电且电池热 → 让位
 
@@ -164,24 +172,36 @@ static NSInteger tg_allowed_mhz(void) {
 //
 // 这里做一个让位：插着电且电池接近停充阈值时，主动放弃接管，让系统自己降频散热，
 // 温度回落再恢复接管。带 1.5°C 回差，避免在阈值附近反复横跳。
-#define TG_CHARGE_RELEASE_C   38.5   // 到这就让位（低于停充阈值约 39–40°C）
-#define TG_CHARGE_RESUME_C    37.5   // 降到这才恢复接管（回差 1°C）
+// 回差必须大于电池温度的实测抖动幅度，否则会反复横跳。
+// 实测这台机器插电时电池在 37.1–38.8°C 之间来回（约 1.7°C），
+// 原来 38.5/37.5（回差 1.0°C）就落在抖动带里，历史事件里 22 分钟切了 4 次。
+// 现在改成 38.8 / 37.0（回差 1.8°C），并加最短驻留时间，双保险。
+#define TG_CHARGE_RELEASE_C     38.8   // 到这就让位（低于停充阈值约 39–40°C）
+#define TG_CHARGE_RESUME_C      37.0   // 降到这才恢复接管（回差 1.8°C）
+#define TG_CHARGE_MIN_DWELL_S   120.0  // 每次切换后至少稳定 2 分钟才允许再切
 
 static BOOL tg_charge_priority_release(void) {
     TGConfig *c = TGConfig.shared;
-    if (!c.enabled) return NO;
+    // 只有在「防降频或充电曲线」真的在接管时才需要让位；两者都关就没有接管可言
+    if (![c throttleActive] && ![c curveActive]) return NO;
     if (!g_pluggedIn) return NO;
 
     double b = TGSensorBatteryTemperature();
     if (b == TG_TEMP_UNKNOWN) return NO;
 
     static BOOL released = NO;
-    if (!released && b >= TG_CHARGE_RELEASE_C) {
+    static double lastSwitchAt = 0;
+    double now = tg_now();
+    BOOL canSwitch = (lastSwitchAt == 0) || (now - lastSwitchAt) >= TG_CHARGE_MIN_DWELL_S;
+
+    if (!released && b >= TG_CHARGE_RELEASE_C && canSwitch) {
         released = YES;
+        lastSwitchAt = now;
         TGInfo(@"电池 %.1f°C 接近停充阈值 → 放弃接管，让系统散热保充电", b);
         tg_log_event(@"充电让位 ON（电池 %.1f°C）", b);
-    } else if (released && b <= TG_CHARGE_RESUME_C) {
+    } else if (released && b <= TG_CHARGE_RESUME_C && canSwitch) {
         released = NO;
+        lastSwitchAt = now;
         TGInfo(@"电池 %.1f°C 已回落 → 恢复接管", b);
         tg_log_event(@"充电让位 OFF（电池 %.1f°C）", b);
     }
@@ -189,11 +209,11 @@ static BOOL tg_charge_priority_release(void) {
 }
 
 // 是否处于「可以接管」状态。
-// 三道闸：总开关、安全阀（瞬时）、保护开关（锁存）。
+// 三道闸：安全阀（瞬时超温）、充电让位（插电且电池热）、保护开关（锁存跳闸）。
 // 任何一道不通过都原样放行系统 —— 这是整个插件唯一的放行判定点。
+// 注意：这里**不看** enabled。每个功能开关自己决定要不要接管（见 TGConfig.m），
+// 所以「总开关关着但某项功能开着」时，该项仍然工作。
 static BOOL tg_should_block(void) {
-    TGConfig *c = TGConfig.shared;
-    if (!c.enabled) return NO;
     if (g_valveOpen) return NO;              // 安全阀：这一刻过热
     if (tg_charge_priority_release()) return NO;   // 插电且电池热 → 让位保充电
     if (TGSafety.shared.reasons != TGGuardNone) return NO;   // 保护开关：已跳闸
@@ -366,12 +386,17 @@ static void tg_write_status_impl(void) {
             [g_cfLock unlock];
         }
     }
+    // 探针只在第一次写进状态，之后复用同一份 —— 它们不会变，
+    // 每 2 秒重算一次纯属浪费（brightProbe 要枚举 BrightnessSystemClient 的方法表）。
     {
-        static BOOL probed2 = NO;
-        if (!probed2) { probed2 = YES; d[@"cpuFreeProbe"] = tg_cpufree_probe(); }
-        static BOOL probed = NO;
-        if (!probed) { probed = YES; d[@"brightProbe"] = TGBrightProbe(); }
-        else { static NSArray *cached = nil; if (!cached) cached = TGBrightProbe(); d[@"brightProbe"] = cached; }
+        static NSArray *probeCache = nil;
+        if (!probeCache) {
+            NSMutableArray *m = [NSMutableArray array];
+            [m addObject:@"--- BrightnessSystemClient ---"];
+            [m addObjectsFromArray:TGBrightProbe() ?: @[]];
+            probeCache = [m copy];
+        }
+        d[@"brightProbe"] = probeCache;
     }
     d[@"model"]         = c.modelName ?: @"?";
     d[@"mode"]          = @(c.mode);
@@ -383,6 +408,7 @@ static void tg_write_status_impl(void) {
     d[@"curveActive"]   = @([c curveActive]);
     d[@"throttleActive"] = @([c throttleActive]);
     d[@"antiDim"]       = @([c dimActive]);
+    d[@"anyFeature"]    = @([c anyFeatureActive]);   // 三个功能任一开着
     d[@"valveOpen"]     = @(g_valveOpen);
 
     double die = TGSensorDieTemperature();
@@ -417,8 +443,9 @@ static void tg_write_status_impl(void) {
     d[@"manualMode"]   = @([c manualChargeModeActive]);
     d[@"chargeMode"]   = @(c.chargeMode);
     d[@"historyCount"] = @([[TGHistory shared] sampleCount]);
-    d[@"dimCallCount"]  = @(g_dimCallCount);
     d[@"dimBlockCount"] = @(g_dimBlockCount);
+    d[@"bkWriteSeen"]   = @(g_bkWriteSeen);      // 亮度类属性写入总次数
+    d[@"bkWriteBlock"]  = @(g_bkWriteBlock);     // 被拦下的次数（>0 才算防暗屏真的在干活）
     d[@"chargeRelease"] = @(tg_charge_priority_release());
 
     // 每 30 秒存一个样本（和 historyInterval 默认值一致）
@@ -451,6 +478,7 @@ static void tg_write_status_impl(void) {
     d[@"plistPatched"]  = @(g_plistPatched);
     d[@"plistGateOff"]  = @(g_plistGateOff);
     d[@"flatKeys"]      = @(g_flatKeys);
+    d[@"cpmsOptOut"]    = @(g_cpmsOptOut);
 
     d[@"updated"] = @((long long)([[NSDate date] timeIntervalSince1970] * 1000));
 
@@ -561,52 +589,19 @@ static void tg_write_status_impl(void) {
     return raw;
 }
 
-// ② 防暗屏：真正让屏幕变暗的通路是「thermalmonitord 把最高温度发给显示驱动」，
-// 驱动收到高温后自己压背光。iOS 16.5 上对应两个方法：
-//    sendMaxTempToDisplayDriver:(int)temp
-//    send2DGridTempsToDisplayDriver:(int *)grid
-// 探针确认两者都存在（v20@0:8i16 / v24@0:8^i16）。拦掉它们即可阻止热降亮度。
-- (void)sendMaxTempToDisplayDriver:(int)temp {
-    g_dimCallCount++;
-    TGConfig *c = TGConfig.shared;
-    if (!c.enabled || g_valveOpen || ![c dimActive]) { %orig(temp); return; }
-    g_dimBlockCount++;
-    TGLog(@"sendMaxTempToDisplayDriver 拦截 (原本 %d)", temp);
-}
-
-- (void)send2DGridTempsToDisplayDriver:(int *)grid {
-    g_dimCallCount++;
-    TGConfig *c = TGConfig.shared;
-    if (!c.enabled || g_valveOpen || ![c dimActive]) { %orig(grid); return; }
-    g_dimBlockCount++;
-    TGLog(@"send2DGridTempsToDisplayDriver 拦截");
-}
-
-// 关掉「向显示驱动上报温度」的总闸（更彻底的一层保险）
-- (void)enableSendingMaxTempToDisplayDriver {
-    g_dimCallCount++;
-    TGConfig *c = TGConfig.shared;
-    if (c.enabled && !g_valveOpen && [c dimActive]) {
-        g_dimBlockCount++;
-        TGLog(@"enableSendingMaxTempToDisplayDriver 拦截");
-        return;
-    }
-    %orig;
-}
-
-// 第三层：热压力通知。backboardd / SpringBoard 收到 thermal mitigation
-// 通知后会自己压背光（这条通路不经过上面的 display driver 温度）。
-// 温度升高时它必然被调用，所以这也是判断「防暗屏有没有在干活」的探针。
-- (void)emitThermalMitigationNotifications {
-    g_dimCallCount++;
-    TGConfig *c = TGConfig.shared;
-    if (c.enabled && !g_valveOpen && [c dimActive]) {
-        g_dimBlockCount++;
-        TGLog(@"emitThermalMitigationNotifications 拦截");
-        return;
-    }
-    %orig;
-}
+// ② 防暗屏（旧方案，1.0.48 起停用，保留说明以免后人重走）
+//
+// 原以为降亮度是「thermalmonitord 把最高温度发给显示驱动」：
+//     sendMaxTempToDisplayDriver:(int)temp
+//     send2DGridTempsToDisplayDriver:(int *)grid
+//     enableSendingMaxTempToDisplayDriver
+//     emitThermalMitigationNotifications
+// 探针确实能找到这些方法，但实测 dimCallCount 恒为 0 —— 16.5.1 / D73AP 上
+// 它们根本不会被调用。挂在这里只是白白增加 hook 面和崩溃风险。
+//
+// 真正压背光的是 CoreBrightness 的 BrightnessSystemClient 属性写入，
+// 见下面 ③ 的 %hook（实测 bkWriteSeen / bkWriteBlock 会增长）。
+// 这些方法已删除；如需回滚，从 git 历史里取 1.0.44 的对应段。
 
 %end
 
@@ -731,6 +726,9 @@ static void tg_write_status_impl(void) {
 #pragma mark - ② 防暗屏（数组拉平部分）
 
 static NSArray *tg_flatten(NSArray *arr) {
+    // 少于 2 项就没有「阶梯」可拉平 —— 调用方不应把它算作命中。
+    // （D73AP-Info.plist 的 BacklightBrightness 恰好只有 1 项，之前的实现
+    //   仍然 g_flatKeys++，导致状态里显示「已拉平 1 项」但实际上什么都没改。）
     if (![arr isKindOfClass:[NSArray class]] || arr.count < 2) return arr;
     id first = arr.firstObject;
     if (!first) return arr;
@@ -754,12 +752,28 @@ static id tg_walk_backlight(id obj) {
                                   [k isEqualToString:@"BacklightBrightness"] ||
                                   [k isEqualToString:@"BacklightPower"]);
             if (isDimKey && [val isKindOfClass:[NSArray class]]) {
-                g_flatKeys++;
-                TGInfo(@"拉平亮度阶梯: key=%@ 原 %lu 项", k, (unsigned long)[(NSArray *)val count]);
-                out[key] = tg_flatten((NSArray *)val);
+                NSArray *orig = (NSArray *)val;
+                NSArray *flat = tg_flatten(orig);
+                out[key] = flat;
+                if (flat != orig) {
+                    g_flatKeys++;
+                    TGInfo(@"拉平亮度阶梯: key=%@ 原 %lu 项", k, (unsigned long)orig.count);
+                }
             } else if ([val isKindOfClass:[NSDictionary class]] ||
                        [val isKindOfClass:[NSArray class]]) {
-                out[key] = tg_walk_backlight(val);
+                id sub = tg_walk_backlight(val);
+                // insulation 的 patchThermalPlist 还会给 backlightComponentControl
+                // 塞 expectsCPMSSupport=0（IDictHepler.swift:30）。含义是「这块背光
+                // 组件不要走 CPMS 功率协商」—— 去掉协商就没人能把背光功率压下来。
+                // 这是数组拉平之外真正起作用的一步，之前漏了。
+                if (k && [k isEqualToString:@"backlightComponentControl"] &&
+                    [sub isKindOfClass:[NSDictionary class]]) {
+                    NSMutableDictionary *bd = [(NSDictionary *)sub mutableCopy];
+                    bd[@"expectsCPMSSupport"] = @(0);
+                    sub = bd;
+                    g_cpmsOptOut++;
+                }
+                out[key] = sub;
             } else {
                 out[key] = val;
             }
@@ -781,7 +795,7 @@ static __thread BOOL g_inPlistHook = NO;
     id result = %orig;
     TGConfig *c = TGConfig.shared;
     g_plistSeen++;
-    if (g_inPlistHook || !c.enabled || g_valveOpen || ![c dimActive]) {
+    if (g_inPlistHook || g_valveOpen || ![c dimActive]) {
         g_plistGateOff++;
         return result;
     }
@@ -810,7 +824,71 @@ static __thread BOOL g_inPlistHook = NO;
 }
 %end
 
-#pragma mark - 初始化
+#pragma mark - ③ 防暗屏：背光属性写入拦截（iOS 16.5 真正的执行点）
+
+// 为什么需要这一层：
+//   实测 dimCallCount=0 —— CommonProduct 的 sendMaxTempToDisplayDriver: 等
+//   四个方法在 16.5.1 上根本不会被调用，那四个 hook 是空转的。
+//   实测 D73AP-Info.plist 的 BacklightBrightness 只有 1 项 —— 拉平数组也无从谈起。
+//   实测 sbCtlFound=False —— SpringBoard 里没有 SBDisplayBrightnessController。
+// 真正在压亮度的是 thermalmonitord 自己：ContextualClampController 算出
+// ClampPerfCapBL 后，通过 CoreBrightness 的 BrightnessSystemClient 属性写入
+// 把上限交给显示驱动（键名实测出现在同一段 __cstring：
+//   MaxBrightness / BrightnessWeakCap / "Backlight - Brightness level cap" /
+//   "Backlight - soft cap" / IOMFBBrightnessLevel）。
+// CPU Free 5.2.0 的做法等价：MSHookFunction(IOServiceSetProperty) 之后按属性名
+// 是否含 "brightness"/"backlight"/"displaystatus"/"blank" 决定拦不拦
+// （反汇编 0x4b74–0x4e00，匹配字符串在 0x10208/0x10213/0x1021d/0x1022b）。
+// 这里拦 ObjC 写入点，比 IOKit 层更精确：只管亮度类键，绝不误伤功率类写入，
+// 所以「只开防暗屏」不会顺手把防降频也做掉。
+
+static BOOL tg_is_brightness_key(id key) {
+    if (![key isKindOfClass:[NSString class]]) return NO;
+    NSString *k = [(NSString *)key lowercaseString];
+    // 只认「亮度上限」这一类键。
+    // 特意排除 sunlight（Sunlight Level 是环境光自适应，拦掉会让自动亮度失灵）
+    // 和 DisplayOn/blank（显示开关状态，与亮度无关）。
+    if ([k containsString:@"sunlight"] || [k containsString:@"blank"] ||
+        [k isEqualToString:@"displayon"] || [k containsString:@"displaystatus"]) return NO;
+    return ([k containsString:@"brightness"] ||
+            [k containsString:@"backlight"] ||
+            [k containsString:@"nits"] ||
+            [k containsString:@"weakcap"]);
+}
+
+%hook BrightnessSystemClient
+
+// B32@0:8@16@24 —— 参数是 (值, 键)
+- (BOOL)setProperty:(id)value forKey:(id)key {
+    if (tg_is_brightness_key(key)) {
+        g_bkWriteSeen++;
+        TGConfig *c = TGConfig.shared;
+        if (!g_valveOpen && [c dimActive]) {
+            g_bkWriteBlock++;
+            g_dimBlockCount++;
+            TGInfo(@"背光属性写入被拦: %@ = %@", key, value);
+            return YES;                  // 假装写成功，实际不落地
+        }
+    }
+    return %orig;
+}
+
+// B40@0:8@16@24Q32
+- (BOOL)setProperty:(id)value withKey:(id)key andDisplay:(unsigned long long)display {
+    if (tg_is_brightness_key(key)) {
+        g_bkWriteSeen++;
+        TGConfig *c = TGConfig.shared;
+        if (!g_valveOpen && [c dimActive]) {
+            g_bkWriteBlock++;
+            g_dimBlockCount++;
+            TGInfo(@"背光属性写入被拦(display): %@ = %@", key, value);
+            return YES;
+        }
+    }
+    return %orig;
+}
+
+%end
 
 static void tg_settings_changed(CFNotificationCenterRef c, void *o, CFStringRef n,
                                 const void *obj, CFDictionaryRef u) {
@@ -905,10 +983,74 @@ static uint64_t tg_prefs_fingerprint(void) {
 static uint64_t g_prefsHash    = 0;
 static double   g_prefsChecked = 0;
 
+// 「总开关」= 批量开关。
+// 面板上的 setPreferenceValue 会直接批量写；但面板 bundle 是独立二进制，
+// 不一定跟主插件同版本。所以这里再兜一层：只要检测到 enabled 翻转，
+// dylib 自己把三个功能开关一次性写成同一个值。
+// 这样即使面板是旧版（只会写 enabled 一个键），总开关也照样是批量语义。
+static BOOL tg_read_bool_pref(CFStringRef key, BOOL dflt) {
+    CFPropertyListRef v = CFPreferencesCopyValue(key, CFSTR("com.noct.thermalguard"),
+                                                 CFSTR("mobile"), kCFPreferencesCurrentHost);
+    if (!v) return dflt;
+    BOOL r = dflt;
+    CFTypeID t = CFGetTypeID(v);
+    if (t == CFBooleanGetTypeID()) r = CFBooleanGetValue((CFBooleanRef)v);
+    else if (t == CFNumberGetTypeID()) {
+        int n = 0; CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &n); r = (n != 0);
+    }
+    CFRelease(v);
+    return r;
+}
+
+// 批量写功能开关。
+//
+// fromOld = 翻转前总开关的值。只改「还停在 fromOld」的键：
+// 用户如果已经单独拨过某个开关，那个键的值就不再等于 fromOld，这里跳过它。
+// 这样能避免「拨完总开关又立刻关掉单项，5 秒内被这里覆盖回去」。
+static void tg_apply_master_switch(BOOL on, BOOL fromOld) {
+    static CFStringRef keys[] = {
+        CFSTR("antiThrottle"), CFSTR("antiDim"), CFSTR("chargeCurve"),
+        CFSTR("blockPasteBanner"), CFSTR("historyEnabled"), CFSTR("keepSafeValve"),
+    };
+    CFStringRef dom = CFSTR("com.noct.thermalguard");
+    int changed = 0;
+    for (size_t i = 0; i < sizeof(keys)/sizeof(keys[0]); i++) {
+        if (tg_read_bool_pref(keys[i], fromOld) != fromOld) continue;   // 用户已单独设过
+        CFPreferencesSetValue(keys[i], on ? kCFBooleanTrue : kCFBooleanFalse,
+                              dom, CFSTR("mobile"), kCFPreferencesCurrentHost);
+        changed++;
+    }
+    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesCurrentHost);
+    TGInfo(@"总开关 %d → 批量写入 %d 个功能开关", on, changed);
+}
+
+
 static void tg_poll_prefs(void) {
     double now = tg_now();
     if (g_prefsChecked > 0 && (now - g_prefsChecked) < 5.0) return;
     g_prefsChecked = now;
+
+    // 先处理总开关翻转（批量），再算指纹，否则指纹会滞后一轮
+    {
+        static int lastMaster = -1;
+        BOOL on = tg_read_bool_pref(CFSTR("enabled"), YES);
+        if (lastMaster != -1 && lastMaster != (int)on) {
+            BOOL was = (lastMaster != 0);
+            // 必须先更新基准值再动手：以前这里是 return 前没更新 lastMaster，
+            // 导致「翻转 → 批量写 → 下一轮仍判定为翻转」每 5 秒重复写一次。
+            lastMaster = (int)on;
+            tg_apply_master_switch(on, was);
+            // 批量写完之后立刻重载，否则这一轮的指纹会把「批量写入后的状态」
+            // 记成基准，下一轮比对相等于是不再重载 → 开关写了但内部还是旧值。
+            [TGConfig.shared reload];
+            TGCurveReset(&g_curve);
+            tg_refresh_state();
+            g_prefsHash = tg_prefs_fingerprint();
+            return;
+        }
+        lastMaster = (int)on;
+    }
+
     uint64_t h = tg_prefs_fingerprint();
     if (g_prefsHash == 0) { g_prefsHash = h; return; }
     if (h == g_prefsHash) return;
@@ -975,6 +1117,13 @@ static BOOL tg_boot_guard_tripped(void) {
         NSString *dm = TGRootfsPath(@"/System/Library/PrivateFrameworks/DeviceMonitor.framework/DeviceMonitor");
         if (!dlopen(dm.UTF8String, RTLD_NOW | RTLD_GLOBAL))
             TGErr(@"dlopen DeviceMonitor 失败: %s", dlerror());
+
+        // CoreBrightness 同理：BrightnessSystemClient 在这个框架里。
+        // 它是 iOS 16.5 上真正把背光上限交给显示驱动的地方，必须保证 %init 前已加载，
+        // 否则 %hook BrightnessSystemClient 会挂在 nil 类上，防暗屏继续空转。
+        NSString *cb = TGRootfsPath(@"/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness");
+        if (!dlopen(cb.UTF8String, RTLD_NOW | RTLD_GLOBAL))
+            TGErr(@"dlopen CoreBrightness 失败: %s", dlerror());
 
         %init;
 
@@ -1064,10 +1213,6 @@ static BOOL tg_boot_guard_tripped(void) {
             dispatch_resume(g_timer);
         }
     }
-}
-static NSArray *tg_cpufree_probe(void) {
-    NSMutableArray *out = [NSMutableArray array];
-    return out;   // 签名已确认，不再探测
 }
 
 

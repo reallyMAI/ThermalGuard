@@ -38,23 +38,18 @@ static void tg_read_pref(void) {
     if ([f isKindOfClass:[NSDictionary class]]) {
         id v = f[@"blockPasteBanner"];
         if ([v isKindOfClass:[NSNumber class]]) { now = [v boolValue]; got = YES; }
-        id e = f[@"enabled"];
         id d = f[@"antiDim"];
-        BOOL en = [e isKindOfClass:[NSNumber class]] ? [e boolValue] : YES;
         BOOL ad = [d isKindOfClass:[NSNumber class]] ? [d boolValue] : NO;
-        dimNow = en && ad;      // 防暗屏 = 总开关 && 防暗屏开关
+        dimNow = ad;            // 防暗屏只看自己的开关（总开关已改为批量开关）
     }
     BOOL fileOK = [f isKindOfClass:[NSDictionary class]];
     if (!fileOK) {
         // 文件读不到时用 CFPreferences 兜底（可能有缓存，但方向正确）
-        CFPropertyListRef e = CFPreferencesCopyValue(CFSTR("enabled"),
-            CFSTR("com.noct.thermalguard"), CFSTR("mobile"), kCFPreferencesCurrentHost);
         CFPropertyListRef a = CFPreferencesCopyValue(CFSTR("antiDim"),
             CFSTR("com.noct.thermalguard"), CFSTR("mobile"), kCFPreferencesCurrentHost);
-        BOOL en = YES, ad = NO;
-        if (e) { if (CFGetTypeID(e)==CFBooleanGetTypeID()) en = CFBooleanGetValue((CFBooleanRef)e); CFRelease(e); }
+        BOOL ad = NO;
         if (a) { if (CFGetTypeID(a)==CFBooleanGetTypeID()) ad = CFBooleanGetValue((CFBooleanRef)a); CFRelease(a); }
-        dimNow = en && ad;
+        dimNow = ad;
     }
 
     if (!got) {

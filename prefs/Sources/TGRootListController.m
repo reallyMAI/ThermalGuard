@@ -11,6 +11,7 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <IOKit/IOKitLib.h>
 #import <dlfcn.h>
+#import <dispatch/dispatch.h>
 
 // 纯 C 的曲线/记录核心，与 tweak 侧共用同一份实现。
 // 必须在 @implementation 之前包含：把 #include 放在 @implementation 内部，
@@ -126,6 +127,15 @@ static NSString *tg_status_debug(void) {
 // 显式写进 com.noct.thermalguard 并立刻同步。
 // PSListController 默认写盘会按 specifier 的 defaults 走，实测偶发不落盘
 // （表现为开关弹回或改了不生效），这里再补一次可靠写入。
+//
+// 「总开关」enabled 从 1.0.49 起改成**批量开关**：
+// 拨它 = 把所有功能开关一次性写成同一个值，而不是让其他开关依赖它。
+// 这样每个功能开关单独拨都能立刻生效，总开关只是省事的斜杠键。
+static NSArray<NSString *> *tg_batch_keys(void) {
+    return @[@"antiThrottle", @"antiDim", @"chargeCurve",
+             @"blockPasteBanner", @"historyEnabled", @"keepSafeValve"];
+}
+
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
     [super setPreferenceValue:value specifier:specifier];
     NSString *k = specifier.properties[@"key"];
@@ -133,12 +143,25 @@ static NSString *tg_status_debug(void) {
         CFPreferencesSetAppValue((__bridge CFStringRef)k,
                                  (__bridge CFPropertyListRef)value,
                                  CFSTR("com.noct.thermalguard"));
+        // 总开关 → 批量写所有功能开关
+        if ([k isEqualToString:@"enabled"]) {
+            BOOL on = [value boolValue];
+            for (NSString *bk in tg_batch_keys()) {
+                CFPreferencesSetAppValue((__bridge CFStringRef)bk,
+                                         (__bridge CFPropertyListRef)@(on),
+                                         CFSTR("com.noct.thermalguard"));
+            }
+        }
         CFPreferencesAppSynchronize(CFSTR("com.noct.thermalguard"));
     }
     CFNotificationCenterPostNotification(
         CFNotificationCenterGetDarwinNotifyCenter(),
         CFSTR("com.noct.thermalguard/settingsChanged"), NULL, NULL, YES);
-    NSLog(@"[ThermalGuard] %@ = %@", specifier.properties[@"key"], value);
+    // 批量写之后要把界面刷新，否则其他开关还显示旧状态
+    if ([k isEqualToString:@"enabled"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self reloadSpecifiers]; });
+    }
+    NSLog(@"[ThermalGuard] %@ = %@", k, value);
 }
 
 #pragma mark - 选项选择（替代 iOS 16 上不可用的 PSListItemsCell）
