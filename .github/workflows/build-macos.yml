@@ -201,19 +201,55 @@ jobs:
                _THEOS_PLATFORM_DPKG_DEB_COMPRESSION=gzip
           ls -l packages/
 
-      - name: 包完整性自检
+      - name: 包完整性自检（不用 dpkg-deb —— macOS 上没有）
         run: |
-          set -eu
-          shopt -s nullglob
-          debs=(packages/*.deb)
-          [ ${#debs[@]} -gt 0 ] || { echo "::error::没有产出 deb"; exit 1; }
-          deb="${debs[0]}"
-          dpkg-deb -c "$deb" > /tmp/deb-list.txt || true
-          dpkg-deb -I "$deb" || true
-          need() { grep -q "$1" /tmp/deb-list.txt && echo "OK $1" || { echo "::error::缺 $1"; exit 1; }; }
+          set -euo pipefail
+          # deb 本质就是个 ar 归档：debian-binary / control.tar.* / data.tar.*
+          # macOS 自带 ar 和 tar，手工拆即可，不依赖 dpkg。
+          deb=$(ls packages/*.deb | head -1)
+          echo "deb: $deb"
+          work="$RUNNER_TEMP/debx"
+          rm -rf "$work" && mkdir -p "$work"
+          ( cd "$work" && ar -x "$GITHUB_WORKSPACE/$deb" )
+          ls -l "$work"
+
+          data=$(ls "$work"/data.tar.* | head -1)
+          ctrl=$(ls "$work"/control.tar.* | head -1)
+          echo "data: $data"
+          echo "control: $ctrl"
+
+          tar -tf  "$data" > /tmp/deb-list.txt
+          tar -xOf "$ctrl" ./control | tee /tmp/deb-control.txt
+
+          need() {
+            grep -q "$1" /tmp/deb-list.txt \
+              && echo "OK  $1" \
+              || { echo "::error::deb 里缺 $1"; exit 1; }
+          }
           need "ThermalGuard.dylib"
           need "ThermalGuard.plist"
+          need "ThermalGuardSB.dylib"
           need "ThermalGuardPrefs.bundle"
+
+          # 版本号必须和 control 一致，防止又出现「装了 1.0.46 跑出来 1.0.45」
+          grep -q '^Version: 1.0.49' /tmp/deb-control.txt \
+            || { echo "::error::control 里的 Version 不是 1.0.49"; cat /tmp/deb-control.txt; exit 1; }
+          echo "OK  Version 1.0.49"
+
+          # 架构自检：两个 dylib 都必须是 fat arm64+arm64e
+          stage="$RUNNER_TEMP/stage"
+          rm -rf "$stage" && mkdir -p "$stage"
+          tar -xf "$data" -C "$stage"
+          for name in ThermalGuard ThermalGuardSB; do
+            d=$(find "$stage" -name "$name.dylib" | head -1)
+            [ -n "$d" ] || { echo "::error::找不到 $name.dylib"; exit 1; }
+            info=$(lipo -info "$d")
+            echo "$name -> $info"
+            echo "$info" | grep -q arm64e \
+              || { echo "::error::$name.dylib 不含 arm64e"; exit 1; }
+            echo "$info" | grep -q arm64 \
+              || { echo "::error::$name.dylib 不含 arm64"; exit 1; }
+          done
 
       - uses: actions/upload-artifact@v4
         with:
@@ -221,13 +257,3 @@ jobs:
           path: packages/*.deb
           if-no-files-found: error
           retention-days: 30
-
-      - name: 架构自检
-        run: |
-          set -euo pipefail
-          deb=$(ls packages/*.deb | head -1)
-          rm -rf /tmp/x && mkdir -p /tmp/x
-          dpkg-deb -x "$deb" /tmp/x
-          dylib=$(find /tmp/x -name 'ThermalGuard.dylib' | head -1)
-          echo "dylib: $dylib"
-          lipo -info "$dylib"
