@@ -505,22 +505,27 @@ static NSArray<NSString *> *tg_throttle_keys(void) {
     return keys;
 }
 
+// 这个属性名要不要拦。命中时自己累加计数。
+// 自检流量不记进真实计数，否则状态面板会被自己打脏。
+// 返回 YES = 该次写入应被吞掉（假装成功，不落地）。
+static BOOL tg_should_block_property(NSString *name) {
+    if (!name) return NO;
+    if (tg_block_dim() && tg_string_contains(name, tg_brightness_keys())) {
+        if (!gSelfTestRunning) { gHitDim++; gHitIOKit++; }
+        return YES;
+    }
+    if (tg_block_throttle() && tg_string_contains(name, tg_throttle_keys())) {
+        if (!gSelfTestRunning) { gHitThrottle++; gHitIOKit++; }
+        return YES;
+    }
+    return NO;
+}
+
 static kern_return_t tg_rep_IOServiceSetProperty(io_service_t service, CFStringRef key, CFTypeRef value) {
     gSeenIOKit++;
     @try {
         NSString *name = [(__bridge NSString *)key lowercaseString];
-        BOOL blocked = NO;
-
-        if (tg_block_dim() && tg_string_contains(name, tg_brightness_keys())) {
-            blocked = YES;
-            gHitDim++;
-            gHitIOKit++;
-        } else if (tg_block_throttle() && tg_string_contains(name, tg_throttle_keys())) {
-            blocked = YES;
-            gHitThrottle++;
-            gHitIOKit++;
-        }
-        if (blocked) {
+        if (tg_should_block_property(name)) {
             TGLog(@"[TGProtect] 拦截属性写入: %@", name);
             return KERN_SUCCESS;    // 假装成功，实际不落地
         }
@@ -594,15 +599,7 @@ static kern_return_t tg_rep_IORegistryEntrySetCFProperty(io_registry_entry_t ent
     @try {
         if (key && CFGetTypeID(key) == CFStringGetTypeID()) {
             NSString *name = [(__bridge NSString *)key lowercaseString];
-            BOOL blocked = NO;
-            if (tg_block_dim() && tg_string_contains(name, tg_brightness_keys())) {
-                blocked = YES;
-                if (!gSelfTestRunning) { gHitDim++; gHitIOKit++; }
-            } else if (tg_block_throttle() && tg_string_contains(name, tg_throttle_keys())) {
-                blocked = YES;
-                if (!gSelfTestRunning) { gHitThrottle++; gHitIOKit++; }
-            }
-            if (blocked) {
+            if (tg_should_block_property(name)) {
                 TGLog(@"[TGProtect] 拦截 IORegistry 属性写入: %@", name);
                 return KERN_SUCCESS;      // 假装成功，不落地
             }
