@@ -27,13 +27,25 @@ ls "$THEOS/makefiles"    # 能列出即可
 export THEOS=~/theos
 
 # 普通（rootless / rootful 都能装）
-make package FINALPACKAGE=1 ARCHS="arm64 arm64e"
+make package FINALPACKAGE=1 ARCHS="arm64 arm64e" \
+     THEOS_PACKAGE_ARCH=iphoneos-arm64e \
+     _THEOS_PLATFORM_DPKG_DEB_COMPRESSION=gzip
 
 # roothide 环境（需要先装 roothide 的 theos scheme）
-make package FINALPACKAGE=1 ARCHS="arm64 arm64e" THEOS_PACKAGE_SCHEME=roothide
+make package FINALPACKAGE=1 ARCHS="arm64 arm64e" THEOS_PACKAGE_SCHEME=roothide \
+     THEOS_PACKAGE_ARCH=iphoneos-arm64e \
+     _THEOS_PLATFORM_DPKG_DEB_COMPRESSION=gzip
 ```
 
 产物在 `packages/`。
+
+两个额外参数的必要性：
+
+- `THEOS_PACKAGE_ARCH=iphoneos-arm64e` —— 不加的话包声明是 `iphoneos-arm64`，
+  与已装版本对不上，dpkg 升级会报架构不匹配。
+- `_THEOS_PLATFORM_DPKG_DEB_COMPRESSION=gzip` —— macOS 不自带 `lzma`，
+  theos 默认用它压缩 `data.tar`，不加会报 `open2: exec of lzma -c9 failed`。
+  代价只是包略大，dpkg 完全兼容。
 
 ## 三、只跑单元测试（不构建）
 

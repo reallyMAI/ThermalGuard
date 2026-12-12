@@ -80,18 +80,27 @@ docs/                        设计说明、验证清单、安全指南、变更
 .github/workflows/build.yml  云端出包 + 三个 host-test
 ```
 
-## 构建
+## 构建与发布
 
-**云端（推荐）**：推到 GitHub 后 Actions 里 Run workflow，产物在 Artifacts。
+**云端（推荐）**：改好 `layout/DEBIAN/control` 里的 `Version:`，推到 GitHub，
+到 **Actions → build-deb-macos → Run workflow** 点一下即可。
 
-**本机**：
+参数保持默认（`scheme=roothide`、`archs=arm64 arm64e`、`publish=true`），跑完
+**自动生成 Release 并挂上 deb**，不需要再手动下载再上传。
+
+版本号只维护一处：`layout/DEBIAN/control` 的 `Version:`，workflow 从这里读。
+详细流程见 [docs/08-GitHub操作流程.md](docs/08-GitHub操作流程.md)。
+
+**本机构建**：
 
 ```bash
 export THEOS=~/theos
-make package FINALPACKAGE=1 ARCHS="arm64 arm64e"
+make package FINALPACKAGE=1 ARCHS="arm64 arm64e" THEOS_PACKAGE_ARCH=iphoneos-arm64e \
+     _THEOS_PLATFORM_DPKG_DEB_COMPRESSION=gzip
 ```
 
-roothide 环境加 `THEOS_PACKAGE_SCHEME=roothide`。
+roothide 环境加 `THEOS_PACKAGE_SCHEME=roothide`。macOS 上 theos 默认用 lzma 压缩，
+系统没装 `xz` 会报 `exec of lzma failed`，所以加 gzip。详见 [MAC-README.md](MAC-README.md)。
 
 ## 安装
 
