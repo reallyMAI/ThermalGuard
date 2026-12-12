@@ -168,3 +168,5 @@ ssh root@<ip> 'killall thermalmonitord'
 ## 授权
 
 GPL-3.0。见 [LICENSE](LICENSE)。
+
+第三方来源与出处说明见 [CREDITS.md](CREDITS.md)。
