@@ -311,12 +311,16 @@ jobs:
           fi
           echo "ARCHS=$ARCHS_SEL  LINKER=${TG_LINKER:-?}"
 
-          # SDKVERSION 钉住：TARGET 里写的是 latest，装了 Xcode 的 runner
-          # 会把 latest 解析到 Xcode 自带的更新 SDK。Ubuntu 没 Xcode 所以本来
-          # 没问题，但显式钉住更确定，也方便切换 15.6 / 14.5。
+          # 直接覆盖 TARGET 来选 SDK。不能用 SDKVERSION：
+          # theos 里 _SDKVERSION 的优先级是
+          #   $(or $(TARGET 里的 SDK 参数), $(SDKVERSION_arch), $(SDKVERSION))
+          # Makefile 的 TARGET 已经钉了 16.5，SDKVERSION 会被它盖掉。
+          # 用 TARGET 覆盖则同时保留 sdk_version 输入的可调性。
+          SDK_SEL="${{ inputs.sdk_version || '16.5' }}"
+          echo "SDK=$SDK_SEL"
           MAKE_ARGS=(package FINALPACKAGE=1 ARCHS="$ARCHS_SEL"
                      THEOS_PACKAGE_ARCH="${{ matrix.arch }}"
-                     SDKVERSION="${{ inputs.sdk_version || '16.5' }}"
+                     TARGET="iphone:clang:${SDK_SEL}:15.0"
                      STRIP=0 OPTFLAG=-O2)
           if [ "${{ matrix.scheme }}" != "rootful" ]; then
             MAKE_ARGS+=(THEOS_PACKAGE_SCHEME="${{ matrix.scheme }}")

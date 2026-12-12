@@ -1,4 +1,9 @@
-TARGET = iphone:clang:latest:15.0
+# SDK 版本写死 16.5，不能用 `latest`：
+# theos 会把 Xcode 自带的 iOS 17/18 SDK 也算进候选，那些 SDK 没有
+# System/Library/PrivateFrameworks（缺 Preferences / HID 的 .tbd），
+# 链接面板 bundle 时会报 `framework 'Preferences' not found`。
+# 详见根 Makefile 的说明。
+TARGET = iphone:clang:16.5:15.0
 ARCHS = arm64 arm64e
 include $(THEOS)/makefiles/common.mk
 

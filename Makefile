@@ -9,12 +9,23 @@ export THEOS_DEVICE_PORT = 2222
 # 只注入 thermalmonitord —— 实机验证过的落点
 INSTALL_TARGET_PROCESSES = thermalmonitord
 
+# SDK 版本必须写死，不能用 `latest`。
+#
+# theos 解析 SDK 时会同时扫 $THEOS/sdks 和 Xcode 自带的 SDK（THEOS_PLATFORM_SDK_ROOT），
+# `latest` 取两边最高的那个。装了完整 Xcode 的机器（包括 CI runner）会拿到 iOS 17/18，
+# 那些 SDK 把 System/Library/PrivateFrameworks 裁掉了 —— 面板 bundle 链接
+# Preferences / HID 会直接报 `framework 'Preferences' not found`。
+# 钉死 16.5 就只用 $THEOS/sdks 里那份完整的 SDK。
+#
+# 注意 theos 里 SDKVERSION 变量优先级最低：
+#   _SDKVERSION := $(or $(TARGET 里的 SDK 参数), $(SDKVERSION_arch), $(SDKVERSION))
+# 所以 TARGET 写了 latest 时，命令行传 SDKVERSION=16.5 是无效的，必须改这里。
 ifeq ($(THEOS_PACKAGE_SCHEME),rootless)
-  TARGET = iphone:clang:latest:15.0
+  TARGET = iphone:clang:16.5:15.0
 else ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
-  TARGET = iphone:clang:latest:15.0
+  TARGET = iphone:clang:16.5:15.0
 else
-  TARGET = iphone:clang:latest:14.0
+  TARGET = iphone:clang:16.5:14.0
 endif
 
 # 只编 arm64。arm64e 的 CFConstantString isa 指针带 ARM64_RELOC_AUTHENTICATED_POINTER
