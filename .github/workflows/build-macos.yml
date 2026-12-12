@@ -16,13 +16,18 @@ on:
         type: choice
         default: "arm64 arm64e"
         options: ["arm64 arm64e", "arm64", "arm64e"]
+      publish:
+        description: "构建成功后发 Release（版本号取自 control）"
+        type: boolean
+        default: true
   push:
     tags: ["v*"]
 
 run-name: "ThermalGuard macOS · ${{ inputs.scheme || 'roothide' }} · ${{ inputs.archs || 'arm64 arm64e' }}"
 
 permissions:
-  contents: read
+  # release 需要在 workflow 里创建，否则 GITHUB_TOKEN 只有只读权限
+  contents: write
 
 jobs:
   host-tests:
@@ -246,3 +251,52 @@ jobs:
           # 确认包里的 dylib 确实带了 arm64e 切片
           lipo -info "$dylib" | grep -q arm64e || { echo "::error::缺 arm64e 切片"; exit 1; }
           echo "OK arm64e 切片存在"
+
+      # ------------------------------------------------------------ 发布
+      #
+      # 只在两种情况下发 Release，避免每次点 Run 都覆盖同一个版本：
+      #   1) 推 v* tag（版本号以 tag 为准）
+      #   2) 手动 Run 且勾了 publish（版本号从 control 读）
+      #
+      # tag 名的取法：
+      #   • 推 v* tag  → 原样用 tag 名（推的是 v1.0.61，Release 就叫 v1.0.61）
+      #   • 手动 Run   → 用 control 里的 Version（叫 1.0.60）
+      # 所以想让编号统一，手动 Run 时别推 tag；推 tag 时 tag 名就是发布名。
+      - name: 读版本号
+        id: ver
+        run: |
+          set -euo pipefail
+          v=$(grep -E '^Version:' layout/DEBIAN/control | head -1 | awk '{print $2}')
+          [ -n "$v" ] || { echo "::error::control 里读不到 Version"; exit 1; }
+          echo "版本号: $v"
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+
+      - name: 发布 Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish == true
+        uses: softprops/action-gh-release@v2
+        with:
+          # 推 tag 时原样用 tag 名；手动触发时用 control 里的版本号
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('{0}', steps.ver.outputs.v) }}
+          name: ThermalGuard ${{ steps.ver.outputs.v }}
+          files: packages/*.deb
+          fail_on_unmatched_files: true
+          body: |
+            ### 功能
+            - 关闭温度降频
+            - 屏幕不因发热变暗
+            - 屏蔽「粘贴自」系统横幅
+            - 24h 温控记录（含屏幕亮度），可导出 CSV
+            - 安全阀 + 锁存式保护开关 + 崩溃循环自保护
+
+            ### 支持范围
+            - CPU：arm64e（A12 及以上）
+            - 机型：仅 iPhone
+            - iOS：15.0 以上
+            - 越狱：roothide（ElleKit）实测通过
+
+            **iPad 暂不支持** —— 机型表无法判断 iPad 芯片型号，会把 CPU 上限算低而压低性能。
+
+            ### 安装
+            ```bash
+            dpkg -i com.noct.thermalguard_${{ steps.ver.outputs.v }}_iphoneos-arm64e.deb
+            ```
