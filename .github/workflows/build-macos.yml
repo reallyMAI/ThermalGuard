@@ -200,17 +200,26 @@ jobs:
 
       - name: 包完整性自检
         run: |
-          set -eu
-          shopt -s nullglob
-          debs=(packages/*.deb)
-          [ ${#debs[@]} -gt 0 ] || { echo "::error::没有产出 deb"; exit 1; }
-          deb="${debs[0]}"
-          dpkg-deb -c "$deb" > /tmp/deb-list.txt || true
-          dpkg-deb -I "$deb" || true
+          set -euo pipefail
+          # macOS runner 没有 dpkg-deb，用 ar + tar 拆包（deb 是 ar 归档）。
+          deb=$(ls packages/*.deb | head -1)
+          [ -n "$deb" ] || { echo "::error::没有产出 deb"; exit 1; }
+          echo "deb: $deb"
+          absdeb="$(cd "$(dirname "$deb")" && pwd)/$(basename "$deb")"
+          tmp=$(mktemp -d)
+          ( cd "$tmp" && ar x "$absdeb" )
+          data=$(ls "$tmp"/data.tar.* | head -1)
+          ctrl=$(ls "$tmp"/control.tar.* | head -1)
+          echo "--- control ---"
+          tar xOf "$ctrl" ./control 2>/dev/null || tar xOf "$ctrl" control
+          echo "--- 文件清单 ---"
+          tar tf "$data" > /tmp/deb-list.txt
+          wc -l < /tmp/deb-list.txt | xargs echo "条目数:"
           need() { grep -q "$1" /tmp/deb-list.txt && echo "OK $1" || { echo "::error::缺 $1"; exit 1; }; }
           need "ThermalGuard.dylib"
           need "ThermalGuard.plist"
           need "ThermalGuardPrefs.bundle"
+          need "ThermalGuardSB.dylib"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -223,8 +232,17 @@ jobs:
         run: |
           set -euo pipefail
           deb=$(ls packages/*.deb | head -1)
-          rm -rf /tmp/x && mkdir -p /tmp/x
-          dpkg-deb -x "$deb" /tmp/x
+          absdeb="$(cd "$(dirname "$deb")" && pwd)/$(basename "$deb")"
+          rm -rf /tmp/x /tmp/debx && mkdir -p /tmp/x /tmp/debx
+          ( cd /tmp/debx && ar x "$absdeb" )
+          data=$(ls /tmp/debx/data.tar.* | head -1)
+          tar xf "$data" -C /tmp/x
           dylib=$(find /tmp/x -name 'ThermalGuard.dylib' | head -1)
           echo "dylib: $dylib"
           lipo -info "$dylib"
+          prefs=$(find /tmp/x -name 'ThermalGuardPrefs' -type f | head -1)
+          echo "prefs: $prefs"
+          lipo -info "$prefs"
+          # 确认包里的 dylib 确实带了 arm64e 切片
+          lipo -info "$dylib" | grep -q arm64e || { echo "::error::缺 arm64e 切片"; exit 1; }
+          echo "OK arm64e 切片存在"
