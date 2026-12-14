@@ -378,10 +378,26 @@ static void tg_rep_ppm_updateCPU(id self, SEL _cmd) {
 
 #pragma mark - MitigationController
 
+// 1.0.61 移除 setCPUPowerCeiling:fromDecisionSource: 与
+// setCPUPowerFloor:fromDecisionSource: 两个钩子。
+//
+// 这两个钩子从来没做任何事，只是把调用原样转发。但它们的签名是照猜写的
+// （第三个参数假定 int64_t、第四个假定 id），实际 ABI 对不上：
+// thermalmonitord 走到这里时 objc_storeStrong 会去 retain 那个假的
+// 「对象」参数，实测拿到的是 0x1 这样的垃圾指针，直接 SIGSEGV。
+//
+// 崩溃证据（thermalmonitord-2026-12-14-075126.ips，bug_type 309）：
+//   #0 libobjc objc_retain            +14964
+//   #1 libobjc objc_storeStrong       +39580
+//   #2 ThermalGuard tg_rep_setCPUPowerCeiling +50580
+//   #3 thermalmonitord                +131292
+//   EXC_BAD_ACCESS (SIGSEGV) KERN_INVALID_ADDRESS at 0x1
+// 12-13 09:39 那次栈与偏移完全相同，必现。
+//
+// 删掉后 hook 数 21 → 19，功能无变化（本来就没拦任何东西），崩溃点消失。
+
 static int64_t (*orig_setMaxCPUPowerTarget)(id, SEL, int64_t, BOOL, BOOL);
 static void (*orig_setCPULowPowerTarget)(id, SEL, int64_t);
-static void (*orig_setCPUPowerCeiling)(id, SEL, int64_t, id);
-static void (*orig_setCPUPowerFloor)(id, SEL, int64_t, id);
 static void (*orig_setCPUPowerZoneTarget)(id, SEL, int64_t);
 static void (*orig_setPackageLowPowerTarget)(id, SEL);
 static void (*orig_mc_updateCPU)(id, SEL);
@@ -414,16 +430,6 @@ static void tg_rep_setMaxCPUPowerTarget(id self, SEL _cmd, int64_t v, BOOL legac
 static void tg_rep_setCPULowPowerTarget(id self, SEL _cmd, int64_t v) {
     if (tg_block_throttle()) { gHitThrottle++; v = 0; }
     if (orig_setCPULowPowerTarget) orig_setCPULowPowerTarget(self, _cmd, v);
-}
-
-// 参数单位是 mW（实测），用 MHz 上限钳会把 8000mW 钳成 3230mW —— 反而伤性能
-static void tg_rep_setCPUPowerCeiling(id self, SEL _cmd, int64_t v, id src) {
-    if (orig_setCPUPowerCeiling) orig_setCPUPowerCeiling(self, _cmd, v, src);
-}
-
-// 同上，mW，不做钳制
-static void tg_rep_setCPUPowerFloor(id self, SEL _cmd, int64_t v, id src) {
-    if (orig_setCPUPowerFloor) orig_setCPUPowerFloor(self, _cmd, v, src);
 }
 
 static void tg_rep_setCPUPowerZoneTarget(id self, SEL _cmd, int64_t v) {
@@ -920,10 +926,6 @@ void TGProtectInstall(void) {
                 (IMP)tg_rep_setMaxCPUPowerTarget, (IMP *)&orig_setMaxCPUPowerTarget);
         tg_hook(mitigation, @selector(setCPULowPowerTarget:),
                 (IMP)tg_rep_setCPULowPowerTarget, (IMP *)&orig_setCPULowPowerTarget);
-        tg_hook(mitigation, @selector(setCPUPowerCeiling:fromDecisionSource:),
-                (IMP)tg_rep_setCPUPowerCeiling, (IMP *)&orig_setCPUPowerCeiling);
-        tg_hook(mitigation, @selector(setCPUPowerFloor:fromDecisionSource:),
-                (IMP)tg_rep_setCPUPowerFloor, (IMP *)&orig_setCPUPowerFloor);
         tg_hook(mitigation, @selector(setCPUPowerZoneTarget:),
                 (IMP)tg_rep_setCPUPowerZoneTarget, (IMP *)&orig_setCPUPowerZoneTarget);
         tg_hook(mitigation, @selector(setPackageLowPowerTarget),
@@ -941,8 +943,14 @@ void TGProtectInstall(void) {
     tg_install_brightness_hooks();
     tg_install_config_hook();
 
-    TGInfo(@"[TGProtect] 就绪：%d 个钩子，阀门 %.0f°C(原始 %llu)",
-           gHookCount, (double)kTGValveRaw / 1000.0, (unsigned long long)kTGValveRaw);
+    // 打印用户实际生效的阀门阈值，不是常量 —— 设成 60°C 却打印 70°C 会误导排障。
+    {
+        TGConfig *cfg0 = TGConfig.shared;
+        double valveC = cfg0.safeValveC;
+        if (valveC <= 0.0) valveC = (double)kTGValveRaw / 1000.0;
+        TGInfo(@"[TGProtect] 就绪：%d 个钩子，阀门 %.1f°C（%s）",
+               gHookCount, valveC, cfg0.safeValve ? "启用" : "已关闭");
+    }
 }
 
 #pragma mark - 钩子自检（证明钩子是否真的活着）

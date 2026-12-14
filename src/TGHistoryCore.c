@@ -104,13 +104,48 @@ static double tg_metric_value(const TGHistSample *s, char metric) {
     }
 }
 
+// 把 gradient 按 UTF-8 拆成字形表。
+//
+// 为什么必须拆：走势图现在用 "▁▂▃▄▅▆▇█"（每个 3 字节）。
+// 如果继续按字节写 out[b] = gradient[idx]，多字节序列会被拦腰切断，
+// 界面上就是真正的乱码 —— 这比图形好不好看重要得多。
+static int tg_utf8_split(const char *s, const char **glyph, int *lens,
+                         int max, int *maxLen) {
+    int n = 0, ml = 1;
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p && n < max) {
+        int len;
+        unsigned char c = *p;
+        if      (c < 0x80)           len = 1;
+        else if ((c & 0xE0) == 0xC0) len = 2;
+        else if ((c & 0xF0) == 0xE0) len = 3;
+        else if ((c & 0xF8) == 0xF0) len = 4;
+        else break;                       // 非法起始字节：停止，不猜
+        int ok = 1;
+        for (int i = 1; i < len; i++) {
+            if ((p[i] & 0xC0) != 0x80) { ok = 0; break; }
+        }
+        if (!ok) break;                   // 被截断的字形：停止
+        glyph[n] = (const char *)p;
+        lens[n]  = len;
+        if (len > ml) ml = len;
+        n++;
+        p += len;
+    }
+    if (maxLen) *maxLen = ml;
+    return n;
+}
+
 int tg_hist_sparkline(const TGHistRing *r, int lastN, char metric,
                       const char *gradient, double lo, double hi,
                       char *out, size_t outLen) {
     if (!r || !gradient || !out || outLen < 2) return 0;
     if (r->count == 0) { out[0] = '\0'; return 0; }
 
-    int glen = (int)strlen(gradient);
+    const char *glyph[64];
+    int lens[64];
+    int maxGlyph = 1;
+    int glen = tg_utf8_split(gradient, glyph, lens, 64, &maxGlyph);
     if (glen < 2) { out[0] = '\0'; return 0; }
 
     int start = 0;
@@ -118,7 +153,8 @@ int tg_hist_sparkline(const TGHistRing *r, int lastN, char metric,
     int n = r->count - start;
     if (n <= 0) { out[0] = '\0'; return 0; }
 
-    int width = (int)(outLen - 1);
+    // 宽度按「最宽字形的字节数」折算，保证每个字符都放得下
+    int width = (int)((outLen - 1) / (size_t)maxGlyph);
     if (width > n) width = n;          // 样本比宽度还少时不做插值放大
     if (width < 1) { out[0] = '\0'; return 0; }
 
@@ -156,17 +192,23 @@ int tg_hist_sparkline(const TGHistRing *r, int lastN, char metric,
         if (hi - lo < 1e-6) { hi = lo + 1.0; }   // 全平时给个最小跨度
     }
 
+    size_t pos = 0;
     for (int b = 0; b < width; b++) {
-        if (isnan(buckets[b])) { out[b] = ' '; continue; }
-        double f = (buckets[b] - lo) / (hi - lo);
-        if (f < 0) f = 0;
-        if (f > 1) f = 1;
-        int idx = (int)(f * (glen - 1) + 0.5);
-        if (idx < 0) idx = 0;
-        if (idx >= glen) idx = glen - 1;
-        out[b] = gradient[idx];
+        int idx;
+        if (isnan(buckets[b])) {
+            idx = 0;                      // 无效样本落最低档，不留空洞
+        } else {
+            double f = (buckets[b] - lo) / (hi - lo);
+            if (f < 0) f = 0;
+            if (f > 1) f = 1;
+            idx = (int)(f * (glen - 1) + 0.5);
+            if (idx < 0) idx = 0;
+            if (idx >= glen) idx = glen - 1;
+        }
+        memcpy(out + pos, glyph[idx], (size_t)lens[idx]);
+        pos += (size_t)lens[idx];
     }
-    out[width] = '\0';
+    out[pos] = '\0';
     return width;
 }
 
@@ -357,14 +399,16 @@ int TGHistSelfTest(void) {
         s.tempValid = 1;
         tg_hist_push(&r, &s);
     }
-    char spark[64];
-    int n = tg_hist_sparkline(&r, 0, 'b', " .:-=+*#%@", 0, 99, spark, sizeof(spark));
+    char spark[TG_SPARK_BUF];
+    int n = tg_hist_sparkline(&r, 0, 'b', TG_SPARK_GRADIENT, 0, 99, spark, sizeof(spark));
     if (n <= 0) return 23;
-    if (strlen(spark) != (size_t)n) return 24;
-    if (spark[0] == spark[n - 1]) return 25;   // 单调上升时首尾应不同
+    // 方块梯度每字形 3 字节：UTF-8 下 strlen 是字节数，不等于列数
+    if (strlen(spark) != (size_t)n * 3) return 24;
+    if (memcmp(spark, spark + (size_t)(n - 1) * 3, 3) == 0) return 25;  // 首尾应不同
+    if (memcmp(spark + (size_t)(n - 1) * 3, "█", 3) != 0) return 40;    // 末列应为最高档
 
     // 9) 自适应区间
-    n = tg_hist_sparkline(&r, 0, 'b', " .:-=+*#%@", 0, 0, spark, sizeof(spark));
+    n = tg_hist_sparkline(&r, 0, 'b', TG_SPARK_GRADIENT, 0, 0, spark, sizeof(spark));
     if (n <= 0) return 26;
 
     // 10) 全平数据不崩
@@ -374,12 +418,12 @@ int TGHistSelfTest(void) {
         s.t = i; s.batC = 35.0f; s.tempValid = 1;
         tg_hist_push(&r, &s);
     }
-    n = tg_hist_sparkline(&r, 0, 'b', " .:-=+*#%@", 0, 0, spark, sizeof(spark));
+    n = tg_hist_sparkline(&r, 0, 'b', TG_SPARK_GRADIENT, 0, 0, spark, sizeof(spark));
     if (n <= 0) return 27;
 
     // 11) 空环零花线返回 0
     tg_hist_init(&r);
-    n = tg_hist_sparkline(&r, 0, 'b', " .:-=+*#%@", 0, 0, spark, sizeof(spark));
+    n = tg_hist_sparkline(&r, 0, 'b', TG_SPARK_GRADIENT, 0, 0, spark, sizeof(spark));
     if (n != 0) return 28;
 
     // 12) 时间跨度文本

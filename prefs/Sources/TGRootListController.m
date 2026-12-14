@@ -133,6 +133,74 @@ static NSString *tg_status_age_banner(NSDictionary *st) {
         @"以下内容是旧的，插件可能已经停止工作\n\n", age / 3600.0];
 }
 
+// 状态是否已停写。下面每一处「接管中 / 已交还系统」都必须先问它：
+// 插件根本没在跑的时候还写「接管中」，就是 1.0.61 之前那条自相矛盾的提示。
+static BOOL tg_status_stale(NSDictionary *st) {
+    return tg_status_age_banner(st).length > 0;
+}
+
+// 正文里用的「状态更新：N 秒前」。和上面的横幅分开：
+// 横幅只负责报警，这一行不管新不新都给个确切数字，方便判断是否真的在刷新。
+static NSString *tg_status_age_text(NSDictionary *st) {
+    id u = st[@"updated"];
+    if (!u) return @"时间未知";
+    double age = ([[NSDate date] timeIntervalSince1970] * 1000.0 - [u doubleValue]) / 1000.0;
+    if (age < 0)          return @"刚刚";
+    if (age < 1.0)        return @"刚刚";
+    if (age < 60.0)       return [NSString stringWithFormat:@"%.0f 秒前", age];
+    if (age < 3600.0)     return [NSString stringWithFormat:@"%.0f 分钟前", age / 60.0];
+    return [NSString stringWithFormat:@"%.1f 小时前", age / 3600.0];
+}
+
+// 已装包版本。
+//
+// 首选自己 bundle 的 Info.plist：它跟面板二进制装在同一个目录里，
+// 由 deb 一起落盘，权限和路径都必然可读，且构建时已与 control 的 Version 同步。
+// （1.0.62 之前这里写死 1.0.0，所以当时不能用它。）
+//
+// 再用 dpkg 状态库做交叉验证：/var/lib/dpkg/status 在 Settings 进程里可能被
+// 沙盒拦掉，读不到时不能当成「没装」—— 这正是 1.0.62 第一版面板显示
+// 1.0.60 的原因：dpkg 读失败 → 退回去读状态文件里的旧 version，
+// 而状态文件是崩溃前的快照，于是把「已装 1.0.62」显示成了「1.0.60」。
+static NSString *tg_installed_package_version(void) {
+    static NSString *cached = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // ① 同目录 Info.plist
+        NSString *b = [[NSBundle bundleForClass:
+                          NSClassFromString(@"TGRootListController")]
+                          infoDictionary][@"CFBundleShortVersionString"];
+        if (b.length) cached = b;
+
+        // ② dpkg 状态库（读得到就以它为准，能反映「包已升级但资源未重载」）
+        for (NSString *p in @[@"/var/lib/dpkg/status",
+                              @"/var/jb/var/lib/dpkg/status",
+                              @"/Library/dpkg/status",
+                              @"/var/jb/Library/dpkg/status"]) {
+            NSString *s = [NSString stringWithContentsOfFile:p
+                                                    encoding:NSUTF8StringEncoding
+                                                       error:NULL];
+            if (!s.length) continue;
+            BOOL inPkg = NO;
+            for (NSString *line in [s componentsSeparatedByString:@"\n"]) {
+                if ([line hasPrefix:@"Package: "]) {
+                    inPkg = [[line substringFromIndex:9]
+                                isEqualToString:@"com.noct.thermalguard"];
+                    continue;
+                }
+                if (inPkg && [line hasPrefix:@"Version: "]) {
+                    NSString *v = [[line substringFromIndex:9]
+                        stringByTrimmingCharactersInSet:
+                            [NSCharacterSet whitespaceCharacterSet]];
+                    if (v.length) { cached = v; return; }
+                }
+                if (line.length == 0) inPkg = NO;    // 空行 = deb 记录结束
+            }
+        }
+    });
+    return cached;
+}
+
 // 温度：-999（TG_TEMP_UNKNOWN）和 -1 都是无效哨兵。
 // iPhone 上电池/SoC 不会低于 -50°C，用这个界限兜住所有哨兵值。
 static NSString *tg_temp_text(id v) {
@@ -140,14 +208,6 @@ static NSString *tg_temp_text(id v) {
     double t = [v doubleValue];
     if (t < -50.0) return @"读取失败";
     return [NSString stringWithFormat:@"%.1f °C", t];
-}
-
-// CPU 上限：-1 = 不干预。以前面板直接打印数字，会显示「CPU 上限：0 MHz」。
-static NSString *tg_mhz_text(id v) {
-    if (![v isKindOfClass:[NSNumber class]]) return @"未知";
-    NSInteger n = [v integerValue];
-    if (n <= 0) return @"不干预（不降频）";
-    return [NSString stringWithFormat:@"%ld MHz", (long)n];
 }
 
 // 亮度：TGSensorScreenBrightness 读不到时返回 -1
@@ -164,11 +224,8 @@ static NSString *tg_nits_text(id v) {
 // 少了这个方法，设置里能看到条目，但点进去是空白页（正是这次排障踩到的坑）。
 // 面板里显示真实版本，避免 footer 写死后让人误判是否更新
 - (void)tg_stampVersionIntoFooter {
-    // 真实版本来自 dylib 写进状态文件的 version 字段
-    NSString *ver = tg_status_dict()[@"version"];
-    if (ver.length == 0)
-        ver = [[NSBundle bundleForClass:[self class]] infoDictionary][@"CFBundleShortVersionString"];
-    if (ver.length == 0) ver = @"?";
+    // 以已装包版本为准（dpkg），不再拿面板 bundle 写死的 1.0.0
+    NSString *ver = [self tg_short_version];
     for (PSSpecifier *sp in _specifiers) {
         NSString *label = sp.properties[@"label"];
         // 1.0.50 起没有「总开关」（批量开关已删），挂到第一组的分组标题上
@@ -357,21 +414,51 @@ static double tg_die_temp_direct(void) {
     return tg_hid_temperature();
 }
 
-// 版本号：优先用 dylib 写进状态文件的 version（它才是真正跑着的那个），
-// 状态文件读不到时退回面板 bundle 自己的版本。
+// 版本号：已装包版本为准，再注明「运行中」的是哪个 —— 升级后插件没重载时
+// 这两个值会不同，分开写才不会让人误判升级是否生效。
 - (NSString *)tg_version_string {
-    NSString *ver = tg_status_dict()[@"version"];
-    if (ver.length == 0)
-        ver = [[NSBundle bundleForClass:[self class]] infoDictionary][@"CFBundleShortVersionString"];
-    return ver.length ? ver : @"?";
+    NSString *installed = tg_installed_package_version();
+    NSDictionary *st = tg_status_dict();
+    NSString *running = st[@"version"];
+
+    // 插件停写时，"运行中" 没有任何意义 —— 那个值是崩溃前的旧快照。
+    // 显示成「已装 1.0.62（插件未运行）」比「运行中 1.0.60」诚实得多：
+    // 后者会让人以为装的是老版本、升级没成功。
+    BOOL stale = st ? tg_status_stale(st) : YES;
+    if (stale) {
+        if (installed.length) return [NSString stringWithFormat:@"%@（插件未运行）", installed];
+        if (running.length)   return [NSString stringWithFormat:@"%@（插件未运行）", running];
+        return @"未知";
+    }
+
+    if (installed.length && running.length && ![installed isEqualToString:running])
+        return [NSString stringWithFormat:@"%@（运行中 %@）", installed, running];
+    if (installed.length) return installed;
+    if (running.length)   return running;
+    return @"?";
+}
+
+// 分组标题用的短版本（只放一个数，不带上「运行中」）
+- (NSString *)tg_short_version {
+    NSString *installed = tg_installed_package_version();
+    if (installed.length) return installed;
+    NSString *running = tg_status_dict()[@"version"];
+    if (running.length) return running;
+    NSString *b = [[NSBundle bundleForClass:[self class]]
+                      infoDictionary][@"CFBundleShortVersionString"];
+    return b.length ? b : @"?";
 }
 
 - (void)showStatus:(id)sender {
     NSDictionary *st = tg_status_dict();
 
-    // —— 不依赖状态文件：直接从 IOKit 读实时硬件数据 ——
+    // —— 面板自己读硬件 ——
     // thermalmonitord 是沙盒进程，写文件会被拦；面板在 Settings 进程里有 no-sandbox，
-    // 所以由面板自己读硬件最可靠。
+    // 所以面板直读比等状态文件更实时。
+    //
+    // 以前「面板直读」和「插件状态」各列一份，导致 SoC 结温 / 电池温度 / 充电状态
+    // 各出现两遍，而且两个数值还不一定相同（一个是现读，一个是几秒前的快照）。
+    // 现在每个指标只出现一次：面板直读优先，读不到才退回状态文件。
     int64_t batTempRaw = 0, amperage = 0, voltage = 0, extConn = 0, isCharging = 0;
     BOOL hasBatTemp = tg_battery_prop(CFSTR("Temperature"), &batTempRaw);
     BOOL hasAmp     = tg_battery_prop(CFSTR("InstantAmperage"), &amperage);
@@ -380,57 +467,62 @@ static double tg_die_temp_direct(void) {
     BOOL hasChg     = tg_battery_prop(CFSTR("IsCharging"), &isCharging);
     double dieC     = tg_die_temp_direct();
 
-    NSString *live = [NSMutableString string];
-    NSMutableString *ls = (NSMutableString *)live;
-    [ls appendString:@"—— 面板直接读到的硬件数据 ——\n"];
-    [ls appendFormat:@"SoC 结温：%@\n",
-        dieC > 0 ? [NSString stringWithFormat:@"%.1f °C", dieC] : @"读取失败"];
-    [ls appendFormat:@"电池温度：%@\n",
-        hasBatTemp ? [NSString stringWithFormat:@"%.1f °C", batTempRaw / 100.0] : @"读取失败"];
-    [ls appendFormat:@"充电器：%@\n", hasExt ? (extConn ? @"已连接" : @"未连接") : @"读取失败"];
-    [ls appendFormat:@"充电状态：%@\n", hasChg ? (isCharging ? @"正在充电" : @"未在充电") : @"读取失败"];
-    if (hasAmp && hasVolt) {
-        double watts = fabs((double)amperage) * (double)voltage / 1e6;
-        [ls appendFormat:@"输入功率：%.1f W（电流 %.0f mA × %.2f V）\n",
-            watts, fabs((double)amperage), (double)voltage / 1000.0];
-    }
-    [ls appendString:@"\n"];
-
     NSString *ver = [self tg_version_string];
 
-    NSString *msg;
-    if (!st) {
-        // thermalmonitord 沙盒写不了文件时拿不到 dylib 内部状态。
-        // 但面板自己能读硬件，先把能读到的给出来。
-        msg = [live stringByAppendingString:
-            [NSString stringWithFormat:
-                @"\nThermalGuard %@\n\n还没有插件状态数据。\n"
-                @"若重启后仍然如此，说明守护进程没在写状态 —— 把这段发出来即可定位。", ver]];
+    NSString *dieText = dieC > 0
+        ? [NSString stringWithFormat:@"%.1f °C", dieC]
+        : (st ? tg_temp_text(st[@"dieC"]) : @"读取失败");
+    NSString *batText = hasBatTemp
+        ? [NSString stringWithFormat:@"%.1f °C", batTempRaw / 100.0]
+        : (st ? tg_temp_text(st[@"batteryC"]) : @"读取失败");
+
+    NSString *chgText;
+    if (hasExt && hasChg) {
+        chgText = [NSString stringWithFormat:@"%@ · %@",
+                   extConn ? @"充电器已连接" : @"未接充电器",
+                   isCharging ? @"正在充电" : @"未在充电"];
+    } else if (st) {
+        chgText = [st[@"charging"] boolValue] ? @"正在充电" : @"未在充电";
     } else {
-        // 先看新鲜度：冻结的状态必须标在最上面，否则下面每一行都会被当成实时值读
-        NSString *banner = tg_status_age_banner(st);
+        chgText = @"读取失败";
+    }
+
+    NSMutableString *msg = [NSMutableString string];
+    if (st) [msg appendString:tg_status_age_banner(st)];
+
+    [msg appendFormat:@"版本：%@\n", ver];
+    if (st) [msg appendFormat:@"状态更新：%@\n", tg_status_age_text(st)];
+    [msg appendString:@"\n"];
+
+    [msg appendFormat:@"机型：%@\n", st ? TGS(st, @"model", @"?") : @"—"];
+    [msg appendFormat:@"SoC 结温：%@\n", dieText];
+    [msg appendFormat:@"电池温度：%@\n", batText];
+    [msg appendFormat:@"充电：%@\n", chgText];
+    if (hasAmp && hasVolt) {
+        double watts = fabs((double)amperage) * (double)voltage / 1e6;
+        [msg appendFormat:@"输入功率：%.1f W（%.0f mA × %.2f V）\n",
+            watts, fabs((double)amperage), (double)voltage / 1000.0];
+    }
+    [msg appendString:@"\n"];
+
+    if (st) {
+        [msg appendFormat:@"屏幕亮度：%@\n\n", tg_nits_text(st[@"screenBrightness"])];
+
+        BOOL stale   = tg_status_stale(st);
         BOOL tripped = [st[@"guardTripped"] boolValue];
-        msg = [NSString stringWithFormat:@"%@%@版本：%@\n\n"
-            @"机型：%@\n\n"
-            @"CPU 上限：%@\n"
-            @"SoC 结温：%@\n"
-            @"电池温度：%@\n\n"
-            @"正在充电：%@\n"
-            @"屏幕亮度：%@\n\n"
-            @"安全阀：%@\n"
-            @"保护开关：%@",
-            banner,
-            live,
-            ver,
-            TGS(st, @"model", @"?"),
-            tg_mhz_text(st[@"allowedMHz"]),
-            tg_temp_text(st[@"dieC"]),
-            tg_temp_text(st[@"batteryC"]),
-            [st[@"charging"] boolValue] ? @"是" : @"否",
-            tg_nits_text(st[@"screenBrightness"]),
-            [st[@"valveOpen"] boolValue] ? @"OPEN（已交还系统）" : @"CLOSED（接管中）",
-            tripped ? [NSString stringWithFormat:@"TRIPPED — %@", TGS(st, @"guardReason", @"?")]
-                    : @"正常（接管中）"];
+        // 停写时不能再说「接管中」——插件没运行，没有任何一层在接管。
+        NSString *valveText = stale ? @"—（插件未运行，状态未知）"
+            : ([st[@"valveOpen"] boolValue] ? @"OPEN（已交还系统）" : @"CLOSED（接管中）");
+        NSString *guardText = stale ? @"—（插件未运行，状态未知）"
+            : (tripped ? [NSString stringWithFormat:@"TRIPPED — %@",
+                          TGS(st, @"guardReason", @"?")]
+                       : @"正常（接管中）");
+        [msg appendFormat:@"安全阀：%@\n", valveText];
+        [msg appendFormat:@"保护开关：%@\n", guardText];
+    } else {
+        [msg appendString:
+            @"还没有插件状态数据。\n"
+            @"若重启后仍然如此，说明守护进程没在写状态 —— 把这段发出来即可定位。\n"];
     }
 
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"ThermalGuard"
@@ -452,6 +544,7 @@ static double tg_die_temp_direct(void) {
             @"若存在但仍读不到，把这段发给我即可定位。", tg_status_debug()];
     } else {
         NSString *banner = tg_status_age_banner(st);
+        BOOL stale = tg_status_stale(st);
         BOOL tripped = [st[@"guardTripped"] boolValue];
         NSInteger fails = [st[@"guardFails"] integerValue];
         NSInteger misses = [st[@"guardMisses"] integerValue];
@@ -464,10 +557,12 @@ static double tg_die_temp_direct(void) {
             @"连续读温失败：%ld 次\n\n"
             @"%@",
             banner,
-            tripped ? @"已跳闸（交还系统）" : @"正常（接管中）",
+            stale ? @"未知（插件未运行，状态未更新）"
+                  : (tripped ? @"已跳闸（交还系统）" : @"正常（接管中）"),
             TGS(st, @"guardReason", @"?"),
             (long)trips, (long)fails, (long)misses,
-            tripped ? @"温度类原因会在冷却后自动恢复；写入失败与手动关闭需要点「清除跳闸」。" : @""];
+            stale ? @"插件当前没有运行，以上是停写前的旧数据。「清除跳闸」只在插件运行时有效。"
+                  : (tripped ? @"温度类原因会在冷却后自动恢复；写入失败与手动关闭需要点「清除跳闸」。" : @"")];
     }
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"保护开关"
                              message:msg
@@ -588,8 +683,14 @@ static void tg_load_ring(TGHistRing *r) {
 
 - (NSString *)tg_sparkline:(NSArray<NSNumber *> *)values {
     if (values.count == 0) return @"（无温度数据）";
-    const char *levels = " .:-=+*#%@";
-    int n = (int)strlen(levels);
+    // 方块梯度：8 级，肉眼能看出起伏。以前是 ASCII " .:-=+*#%@"，
+    // 在手机上看着就是一串标点，被当成乱码。
+    static NSArray<NSString *> *levels = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        levels = @[@"▁", @"▂", @"▃", @"▄", @"▅", @"▆", @"▇", @"█"];
+    });
+    int n = (int)levels.count;
     double lo = 999, hi = -999;
     for (NSNumber *v in values) { double d = v.doubleValue; if (d < lo) lo = d; if (d > hi) hi = d; }
     if (hi - lo < 0.5) { hi = lo + 1.0; }
@@ -600,7 +701,7 @@ static void tg_load_ring(TGHistRing *r) {
         int idx = (int)((d - lo) / (hi - lo) * (n - 1));
         if (idx < 0) idx = 0;
         if (idx >= n) idx = n - 1;
-        [out appendFormat:@"%c", levels[idx]];
+        [out appendString:levels[idx]];
     }
     return out;
 }
@@ -618,30 +719,40 @@ static void tg_load_ring(TGHistRing *r) {
     if (n == 0 && samples.count > 0) {
         msg = [self tg_reportFromSamples:samples];
     } else if (n == 0) {
-        msg = @"还没有记录。\n\n记录由 thermalmonitord 侧按 30 秒一个样本写入。\n如果一直是空的，说明总开关没开或插件未加载。";
+        msg = @"还没有记录。\n\n记录由 thermalmonitord 侧按「采样间隔」写入。\n如果一直是空的，说明「启用记录」没开，或插件未加载。";
     } else {
         TGHistStats st;
         tg_hist_stats(&ring, &st);
         char span[32];
         tg_hist_span_text(tg_hist_span_seconds(&ring), span, sizeof(span));
 
-        char sparkBat[64], sparkNits[64];
-        tg_hist_sparkline(&ring, 0, 'b', " .:-=+*#%@", 0, 0, sparkBat, sizeof(sparkBat));
-        tg_hist_sparkline(&ring, 0, 'n', " .:-=+*#%@", 0, 0, sparkNits, sizeof(sparkNits));
+        char sparkBat[TG_SPARK_BUF], sparkNits[TG_SPARK_BUF];
+        tg_hist_sparkline(&ring, 0, 'b', TG_SPARK_GRADIENT, 0, 0,
+                          sparkBat, sizeof(sparkBat));
+        tg_hist_sparkline(&ring, 0, 'n', TG_SPARK_GRADIENT, 0, 0,
+                          sparkNits, sizeof(sparkNits));
+
+        // 关键：不能把走势图缓冲直接塞进 %s。
+        // %s 在 NSString 里按 MacRoman（CFStringGetSystemEncoding）解释，
+        // 而方块字符是 UTF-8（▁ = e2 96 81），会被解成 "‚ñÅ" 这种乱码。
+        // 必须显式按 UTF-8 转成 NSString，再用 %@。
+        NSString *sparkBatStr  = [NSString stringWithUTF8String:sparkBat] ?: @"";
+        NSString *sparkNitsStr = [NSString stringWithUTF8String:sparkNits] ?: @"";
+        NSString *spanStr      = [NSString stringWithUTF8String:span] ?: @"";
 
         NSString *nitsLine = st.nitsCount > 0
-            ? [NSString stringWithFormat:@"屏幕亮度\n%s\n低 %.0f / 均 %.0f / 高 %.0f nits\n\n",
-                 sparkNits, st.minNits, st.avgNits, st.maxNits]
+            ? [NSString stringWithFormat:@"屏幕亮度\n%@\n低 %.0f / 均 %.0f / 高 %.0f nits\n\n",
+                 sparkNitsStr, st.minNits, st.avgNits, st.maxNits]
             : @"";
 
         msg = [NSString stringWithFormat:
-            @"样本 %d 条，跨度 %s\n\n"
-            @"电池温度\n%s\n低 %.1f / 均 %.1f / 高 %.1f °C\n\n"
+            @"样本 %d 条，跨度 %@\n\n"
+            @"电池温度\n%@\n低 %.1f / 均 %.1f / 高 %.1f °C\n\n"
             @"%@"
             @"充电样本 %d\n"
             @"安全阀 %d / 保护跳闸 %d",
-            n, span,
-            sparkBat, st.minBatC, st.avgBatC, st.maxBatC,
+            n, spanStr,
+            sparkBatStr, st.minBatC, st.avgBatC, st.maxBatC,
             nitsLine,
             st.chargeSamples,
             st.valveSamples, st.guardSamples];
@@ -805,7 +916,11 @@ static void tg_load_ring(TGHistRing *r) {
 - (NSString *)prefKey { return @"historyInterval"; }
 - (NSArray<NSNumber *> *)choices { return @[@10, @15, @30, @60, @120]; }
 - (NSString *)titleForValue:(NSInteger)v {
-    NSInteger hours = v > 0 ? (24 * 3600 / v / 60) : 0;
+    // 跨度 = 容量 × 间隔。容量固定 TG_HIST_CAPACITY（2880 条），不随间隔变。
+    // 旧算法 (24*3600/v/60) 除以间隔，间隔越大显示越短，方向是反的。
+    NSInteger hours = v > 0
+        ? (NSInteger)((double)TG_HIST_CAPACITY * (double)v / 3600.0)
+        : 0;
     return [NSString stringWithFormat:@"%ld 秒（约 %ld 小时记录）", (long)v, (long)hours];
 }
 - (void)viewDidLoad {

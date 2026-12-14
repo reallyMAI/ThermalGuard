@@ -48,7 +48,7 @@
 			<string>PSGroupCell</string>
 			<key>footerText</key>
 			<string>防止系统在高温时压低屏幕最大亮度。
-单独拨它即可生效，不需要开总开关。</string>
+单独拨它即可生效，不需要开其他开关。</string>
 			<key>label</key>
 			<string>② 防暗屏（独立生效）</string>
 		</dict>
@@ -88,7 +88,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>每 30 秒记一条温度/亮度样本，只用来看走势，不影响其他功能。</string>
+			<string>按下面「采样间隔」记温度/亮度样本，只用来看走势，不影响其他功能。</string>
 			<key>label</key>
 			<string>④ 温控记录（只读，不影响性能）</string>
 		</dict>
@@ -138,7 +138,7 @@
 			<key>detail</key>
 			<string>TGIntervalController</string>
 			<key>footerText</key>
-			<string>30 秒 = 4 小时。</string>
+			<string>最多存 2880 条：30 秒 ≈ 24 小时，60 秒 ≈ 48 小时，120 秒 ≈ 96 小时。</string>
 			<key>label</key>
 			<string>采样间隔</string>
 		</dict>

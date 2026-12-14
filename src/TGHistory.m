@@ -165,20 +165,22 @@
     char span[32];
     tg_hist_span_text(tg_hist_span_seconds(&copy), span, sizeof(span));
 
+    // %s 按 MacRoman 解释，走势图是 UTF-8 方块字符 —— 必须显式转 NSString
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"样本 %d 条，跨度 %s\n\n", n, span];
+    [out appendFormat:@"样本 %d 条，跨度 %@\n\n", n,
+        [NSString stringWithUTF8String:span] ?: @""];
 
     [out appendString:@"电池温度  "];
-    char spark[64];
-    tg_hist_sparkline(&copy, 0, 'b', " .:-=+*#%@", 0, 0, spark, sizeof(spark));
-    [out appendFormat:@"%s\n", spark];
+    char spark[TG_SPARK_BUF];
+    tg_hist_sparkline(&copy, 0, 'b', TG_SPARK_GRADIENT, 0, 0, spark, sizeof(spark));
+    [out appendFormat:@"%@\n", [NSString stringWithUTF8String:spark] ?: @""];
     [out appendFormat:@"  低 %.1f°C / 均 %.1f°C / 高 %.1f°C\n\n",
         st.minBatC, st.avgBatC, st.maxBatC];
 
     if (st.nitsCount > 0) {
         [out appendString:@"屏幕亮度  "];
-        tg_hist_sparkline(&copy, 0, 'n', " .:-=+*#%@", 0, 0, spark, sizeof(spark));
-        [out appendFormat:@"%s\n", spark];
+        tg_hist_sparkline(&copy, 0, 'n', TG_SPARK_GRADIENT, 0, 0, spark, sizeof(spark));
+        [out appendFormat:@"%@\n", [NSString stringWithUTF8String:spark] ?: @""];
         [out appendFormat:@"  低 %.0f / 均 %.0f / 高 %.0f nits\n\n",
             st.minNits, st.avgNits, st.maxNits];
     }

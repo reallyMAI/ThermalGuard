@@ -58,6 +58,32 @@ $(TWEAK_NAME)_CODESIGN_FLAGS = -Sentitlements.plist
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
+# roothide：substrate 依赖必须写成 @loader_path/.jbroot/usr/lib/libsubstrate.dylib
+#
+# 实测（iPhone 15 Pro / iOS 16.5.1 / Relaxin roothide）：
+#   绝对路径 /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate
+#   在 thermalmonitord 这类平台进程的加载上下文里不存在，dyld 直接报
+#     Library not loaded: /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate
+#   而 systemhook 会把它当成「加载失败」静默跳过 —— 表现为插件完全不运行、
+#   状态文件不刷新、且没有任何崩溃日志（很容易被误判成信任缓存问题）。
+#   同目录下能正常工作的插件（SingleVPN / iapstore / libsupervip / vpnplus）
+#   全部使用 @loader_path/.jbroot/usr/lib/libsubstrate.dylib。
+#
+# 只在 roothide 架构上改写；rootless（iphoneos-arm64）保持原样，
+# 那边的 /Library/Frameworks/... 由 rootless-compat 正常解析。
+ifeq ($(THEOS_PACKAGE_ARCH),iphoneos-arm64e)
+after-stage::
+	@for f in "$(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/"*.dylib; do \
+	  [ -f "$$f" ] || continue; \
+	  if otool -L "$$f" 2>/dev/null | grep -q "CydiaSubstrate.framework/CydiaSubstrate"; then \
+	    install_name_tool -change \
+	      /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate \
+	      @loader_path/.jbroot/usr/lib/libsubstrate.dylib "$$f"; \
+	    echo ">> roothide: 已改写 substrate 依赖 $$(basename $$f)"; \
+	  fi; \
+	done
+endif
+
 SUBPROJECTS += prefs
 SUBPROJECTS += sb
 include $(THEOS_MAKE_PATH)/aggregate.mk

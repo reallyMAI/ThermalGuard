@@ -60,14 +60,22 @@ typedef struct {
 void tg_hist_stats(const TGHistRing *r, TGHistStats *out);
 
 // 零花线：把一段样本按某种指标降采样成 width 个桶，每桶取平均，
-// 再映射到给定的字符梯度。out 必须至少有 width+1 字节。
+// 再映射到给定的字符梯度。
+//   out 必须是 UTF-8 缓冲：宽度按「最宽字形的字节数」自动折算，
+//   汉字/方块这类多字节字形不会被切断。建议直接用 TG_SPARK_BUF。
 //   metric: 'b'=电池温度 'd'=结温 'n'=屏幕亮度
-//   gradient: 从低到高的字符，如 " .:-=+*#%@"（10 级）
+//   gradient: 从低到高的字符，推荐 TG_SPARK_GRADIENT
 //   lo/hi: 映射区间。传 0/0 表示按样本自身 min/max 自适应。
-// 返回实际写入的字符数。
+// 返回实际写入的列数（字符个数，不是字节数）。UTF-8 下 strlen(out) != 返回值。
 int tg_hist_sparkline(const TGHistRing *r, int lastN, char metric,
                       const char *gradient, double lo, double hi,
                       char *out, size_t outLen);
+
+// 走势图统一使用的方块梯度（8 级，每个 3 字节）与缓冲大小。
+// 之前用 ASCII " .:-=+*#%@"，在手机上看就是一堆标点，用户直接当成乱码。
+#define TG_SPARK_GRADIENT "▁▂▃▄▅▆▇█"
+#define TG_SPARK_COLUMNS  63          // 与界面宽度对齐
+#define TG_SPARK_BUF      (TG_SPARK_COLUMNS * 3 + 1)
 
 // 时间轴标签：把 span 格式化成 "24h" / "1h30m" 这种
 void tg_hist_span_text(int64_t seconds, char *out, size_t outLen);

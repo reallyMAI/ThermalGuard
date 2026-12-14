@@ -45,7 +45,12 @@ EOF
     chmod 0644 "$PREFS" 2>/dev/null || true
 fi
 
-# 清掉上次的崩溃循环计数，否则重装后会立刻自我禁用
+# 清掉上次的崩溃循环计数，否则重装后会立刻自我禁用。
+# 注意域名：dylib 用的是 CFPreferences 域 com.noct.thermalguard.bootcount
+# （见 src/Tweak.x 的 tg_boot_guard_tripped），落到磁盘是
+# com.noct.thermalguard.bootcount.plist。旧脚本删的是 ...boot.plist，
+# 名字对不上，等于从来没清过 —— 这里两个都删。
+rm -f /var/mobile/Library/Preferences/com.noct.thermalguard.bootcount.plist
 rm -f /var/mobile/Library/Preferences/com.noct.thermalguard.boot.plist
 
 # 设置面板（mobile 进程）需要读 root 域的状态文件。

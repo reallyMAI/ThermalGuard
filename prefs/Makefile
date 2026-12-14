@@ -17,7 +17,13 @@ BUNDLE_NAME = ThermalGuardPrefs
 # 目的是让 .o 落在 prefs 自己的 obj 目录里 —— 直接引用 ../src/xxx.c 会让
 # theos 生成越界的对象路径而构建失败。
 $(BUNDLE_NAME)_FILES = $(wildcard Sources/*.m) $(wildcard Sources/*.c)
-$(BUNDLE_NAME)_VERSION = 1.0.9
+# 这个值只影响子工程自己的打包名，不进 Info.plist —— 以前写的是 1.0.9，
+# 与主版本完全脱节，纯属误导。面板真正对外报的版本是：
+#   1) dpkg 状态库里的 Version（首选，见 TGRootListController.m 的
+#      tg_installed_package_version）
+#   2) Resources/Info.plist 的 CFBundleShortVersionString（兜底）
+# 三处都与 layout/DEBIAN/control 的 Version 保持一致。
+$(BUNDLE_NAME)_VERSION = 1.0.66
 $(BUNDLE_NAME)_INSTALL_PATH = /Library/PreferenceBundles
 $(BUNDLE_NAME)_FRAMEWORKS = UIKit Foundation IOKit
 $(BUNDLE_NAME)_PRIVATE_FRAMEWORKS = Preferences HID

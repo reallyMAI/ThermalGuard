@@ -129,13 +129,15 @@ int main(void) {
             s.t = i * 30; s.batC = (float)i; s.tempValid = 1;
             tg_hist_push(&r, &s);
         }
-        char spark[64];
-        int n = tg_hist_sparkline(&r, 0, 'b', " .:-=+*#%@", 0, 99, spark, sizeof(spark));
+        char spark[TG_SPARK_BUF];
+        int n = tg_hist_sparkline(&r, 0, 'b', TG_SPARK_GRADIENT, 0, 99,
+                                  spark, sizeof(spark));
         CHECK(n > 0, "返回 %d", n);
-        CHECK(strlen(spark) == (size_t)n, "长度 %zu vs %d", strlen(spark), n);
-        CHECK(spark[0] != spark[n - 1], "单调上升首尾应不同: '%c' vs '%c'",
-              spark[0], spark[n - 1]);
-        CHECK(spark[n - 1] == '@', "末尾应为最高字符，实得 '%c'", spark[n - 1]);
+        // 方块梯度每个字形 3 字节：字节数 = 列数 × 3
+        CHECK(strlen(spark) == (size_t)n * 3, "长度 %zu vs %d 列", strlen(spark), n);
+        const char *last = spark + (size_t)(n - 1) * 3;
+        CHECK(memcmp(spark, last, 3) != 0, "单调上升首尾应不同");
+        CHECK(memcmp(last, "█", 3) == 0, "末尾应为最高档 █");
     }
 
     printf("[9] 零花线：自适应区间\n");
@@ -147,7 +149,8 @@ int main(void) {
             tg_hist_push(&r, &s);
         }
         char spark[64];
-        int n = tg_hist_sparkline(&r, 0, 'b', " .:-=+*#%@", 0, 0, spark, sizeof(spark));
+        int n = tg_hist_sparkline(&r, 0, 'b', TG_SPARK_GRADIENT, 0, 0,
+                                  spark, sizeof(spark));
         CHECK(n > 0, "自适应返回 %d", n);
     }
 
@@ -160,7 +163,8 @@ int main(void) {
             tg_hist_push(&r, &s);
         }
         char spark[32];
-        int n = tg_hist_sparkline(&r, 0, 'b', " .:-=+*#%@", 0, 0, spark, sizeof(spark));
+        int n = tg_hist_sparkline(&r, 0, 'b', TG_SPARK_GRADIENT, 0, 0,
+                                  spark, sizeof(spark));
         CHECK(n > 0, "全平返回 %d", n);
     }
 
@@ -168,7 +172,8 @@ int main(void) {
     {
         TGHistRing r; tg_hist_init(&r);
         char spark[16];
-        int n = tg_hist_sparkline(&r, 0, 'b', " .:-=+*#%@", 0, 0, spark, sizeof(spark));
+        int n = tg_hist_sparkline(&r, 0, 'b', TG_SPARK_GRADIENT, 0, 0,
+                                  spark, sizeof(spark));
         CHECK(n == 0, "空环应返回 0，实得 %d", n);
     }
 
@@ -180,9 +185,11 @@ int main(void) {
             s.t = i; s.batC = (float)i; s.tempValid = 1;
             tg_hist_push(&r, &s);
         }
-        char all[64], last[64];
-        int n1 = tg_hist_sparkline(&r, 0, 'b', " .:-=+*#%@", 0, 99, all, sizeof(all));
-        int n2 = tg_hist_sparkline(&r, 10, 'b', " .:-=+*#%@", 0, 99, last, sizeof(last));
+        char all[TG_SPARK_BUF], last[TG_SPARK_BUF];
+        int n1 = tg_hist_sparkline(&r, 0, 'b', TG_SPARK_GRADIENT, 0, 99,
+                                   all, sizeof(all));
+        int n2 = tg_hist_sparkline(&r, 10, 'b', TG_SPARK_GRADIENT, 0, 99,
+                                   last, sizeof(last));
         CHECK(n1 > 0 && n2 > 0, "两种都应有输出");
         CHECK(n2 <= 10, "lastN=10 时宽度不应超过 10，实得 %d", n2);
     }

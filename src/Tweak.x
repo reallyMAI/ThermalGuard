@@ -11,7 +11,7 @@
 //    任何档位都不会改变实际充电电流。跨机型做这个需要内核补丁，
 //    用户态做不到 —— 与其留一个永远显示"未生效"的功能，不如删掉。
 //
-#define TG_VERSION @"1.0.60"   // 与 control 的 Version 保持一致
+#define TG_VERSION @"1.0.66"   // 与 control 的 Version 保持一致
 
 // 崩溃循环判定后的冷却重试间隔（秒）。
 // 旧实现是判定后直接 return，进程活多久就空转多久 —— 2026-12-08 因此空了 12.8 小时。
@@ -400,8 +400,10 @@ static void tg_write_status_impl(void) {
 //   · ThermalManager evaluateDecisionTree / updateThermalNotification:
 //   · NotificationManager updateThermalNotification:
 //   · MitigationController setMaxCPUPowerTarget / setCPULowPowerTarget /
-//     setCPUPowerCeiling|Floor|ZoneTarget / setPowerSaveActive|Token /
+//     setCPUPowerZoneTarget / setPackageLowPowerTarget /
 //     updateCPU|GPU|Package / setCPMSMitigationsEnabled
+//     （setCPUPowerCeiling|Floor 两个空转发钩子已在 1.0.61 移除，
+//       签名与实际 ABI 不符导致 thermalmonitord SIGSEGV）
 //   · ApplePPMCPU setCPULevel: / updateCPU
 // 判定统一走 TGProtectAllowsSystem()（70°C 安全阀）。
 
