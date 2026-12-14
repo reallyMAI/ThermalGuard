@@ -218,6 +218,37 @@ static NSString *tg_nits_text(id v) {
     return [NSString stringWithFormat:@"%.0f nits", n];
 }
 
+// 把走势图压成「一行」：按字体实测宽度逐步减列，直到放得下。
+//
+// 不能靠估计一屏能放几个方块字符 —— 方块走的是 fallback 字体，
+// 不同机型/字号下宽度不一样，猜大了就会折成三四行（实测 63 列折 4 行）。
+// 这里直接用 UIAlertController 正文的 13pt 系统字号量宽度，取真正放得下的列数。
+#define TG_SPARK_MAXWIDTH 232.0
+
+static NSDictionary *tg_spark_attrs(void) {
+    static NSDictionary *a = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        a = @{ NSFontAttributeName: [UIFont systemFontOfSize:13.0] };
+    });
+    return a;
+}
+
+static NSString *tg_spark_fit(const TGHistRing *ring, char metric) {
+    char buf[TG_SPARK_BUF];
+    NSString *last = @"";
+    for (int cols = TG_SPARK_COLUMNS; cols >= 8; cols -= 2) {
+        size_t need = (size_t)cols * 3 + 1;      // 方块梯度每字形 3 字节
+        if (need > sizeof(buf)) continue;
+        tg_hist_sparkline(ring, 0, metric, TG_SPARK_GRADIENT, 0, 0, buf, need);
+        NSString *t = [NSString stringWithUTF8String:buf];
+        if (!t.length) continue;
+        last = t;
+        if ([t sizeWithAttributes:tg_spark_attrs()].width <= TG_SPARK_MAXWIDTH) return t;
+    }
+    return last;
+}
+
 @implementation TGRootListController
 
 // 关键：PSListController 不会自动加载 Root.plist，必须显式实现。
@@ -694,16 +725,24 @@ static void tg_load_ring(TGHistRing *r) {
     double lo = 999, hi = -999;
     for (NSNumber *v in values) { double d = v.doubleValue; if (d < lo) lo = d; if (d > hi) hi = d; }
     if (hi - lo < 0.5) { hi = lo + 1.0; }
-    NSMutableString *out = [NSMutableString string];
-    NSUInteger step = values.count > 60 ? values.count / 60 : 1;
-    for (NSUInteger i = 0; i < values.count; i += step) {
-        double d = values[i].doubleValue;
-        int idx = (int)((d - lo) / (hi - lo) * (n - 1));
-        if (idx < 0) idx = 0;
-        if (idx >= n) idx = n - 1;
-        [out appendString:levels[idx]];
+
+    // 同样按实测宽度决定步长，保证只占一行
+    NSString *best = @"";
+    NSUInteger step = 1;
+    while (step <= values.count) {
+        NSMutableString *out = [NSMutableString string];
+        for (NSUInteger i = 0; i < values.count; i += step) {
+            double d = values[i].doubleValue;
+            int idx = (int)((d - lo) / (hi - lo) * (n - 1));
+            if (idx < 0) idx = 0;
+            if (idx >= n) idx = n - 1;
+            [out appendString:levels[idx]];
+        }
+        best = out;
+        if ([out sizeWithAttributes:tg_spark_attrs()].width <= TG_SPARK_MAXWIDTH) break;
+        step = step + (step / 2) + 1;      // 1→2→4→7→11… 尽快收敛
     }
-    return out;
+    return best;
 }
 
 - (void)showHistory:(id)sender {
@@ -726,18 +765,13 @@ static void tg_load_ring(TGHistRing *r) {
         char span[32];
         tg_hist_span_text(tg_hist_span_seconds(&ring), span, sizeof(span));
 
-        char sparkBat[TG_SPARK_BUF], sparkNits[TG_SPARK_BUF];
-        tg_hist_sparkline(&ring, 0, 'b', TG_SPARK_GRADIENT, 0, 0,
-                          sparkBat, sizeof(sparkBat));
-        tg_hist_sparkline(&ring, 0, 'n', TG_SPARK_GRADIENT, 0, 0,
-                          sparkNits, sizeof(sparkNits));
+        // 走势图按实测宽度自适应列数，保证一行显示（见 tg_spark_fit）
+        NSString *sparkBatStr  = tg_spark_fit(&ring, 'b');
+        NSString *sparkNitsStr = tg_spark_fit(&ring, 'n');
 
-        // 关键：不能把走势图缓冲直接塞进 %s。
-        // %s 在 NSString 里按 MacRoman（CFStringGetSystemEncoding）解释，
-        // 而方块字符是 UTF-8（▁ = e2 96 81），会被解成 "‚ñÅ" 这种乱码。
-        // 必须显式按 UTF-8 转成 NSString，再用 %@。
-        NSString *sparkBatStr  = [NSString stringWithUTF8String:sparkBat] ?: @"";
-        NSString *sparkNitsStr = [NSString stringWithUTF8String:sparkNits] ?: @"";
+        // 注意：不能用 %s 输出走势图。%s 在 NSString 里按 MacRoman
+        // （CFStringGetSystemEncoding）解释，方块字符是 UTF-8（▁ = e2 96 81），
+        // 会被解成 "‚ñÅ" 那种乱码。这里已是 NSString，用 %@。
         NSString *spanStr      = [NSString stringWithUTF8String:span] ?: @"";
 
         NSString *nitsLine = st.nitsCount > 0

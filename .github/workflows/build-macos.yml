@@ -280,23 +280,7 @@ jobs:
           name: ThermalGuard ${{ steps.ver.outputs.v }}
           files: packages/*.deb
           fail_on_unmatched_files: true
-          body: |
-            ### 功能
-            - 关闭温度降频
-            - 屏幕不因发热变暗
-            - 屏蔽「粘贴自」系统横幅
-            - 24h 温控记录（含屏幕亮度），可导出 CSV
-            - 安全阀 + 锁存式保护开关 + 崩溃循环自保护
-
-            ### 支持范围
-            - CPU：arm64e（A12 及以上）
-            - 机型：仅 iPhone
-            - iOS：15.0 以上
-            - 越狱：roothide（ElleKit）实测通过
-
-            **iPad 暂不支持** —— 机型表无法判断 iPad 芯片型号，会把 CPU 上限算低而压低性能。
-
-            ### 安装
-            ```bash
-            dpkg -i com.noct.thermalguard_${{ steps.ver.outputs.v }}_iphoneos-arm64e.deb
-            ```
+          # 更新说明来自仓库根的 RELEASE_NOTES.md（每次发版只改这一个文件）。
+          # 不要在这里写死功能简介 —— 那样每个版本 Release 说明都一模一样，
+          # 用户看不出这一版到底修了什么。
+          body_path: RELEASE_NOTES.md

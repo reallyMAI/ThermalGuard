@@ -1,6 +1,6 @@
 Package: com.noct.thermalguard
 Name: ThermalGuard
-Version: 1.0.66
+Version: 1.0.67
 Architecture: iphoneos-arm
 Description: 温控管家：防降频、防暗屏、温控记录
  关闭温度降频、屏幕不因发热变暗、24h 温控记录（含屏幕亮度），
