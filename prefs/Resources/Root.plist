@@ -174,22 +174,63 @@
 			<string>安全阀温度</string>
 		</dict>
 		<dict>
-			<key>action</key>
-			<string>showGuardStatus:</string>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>⑤ 保护开关（锁存跳闸）</string>
+			<key>footerText</key>
+			<string>锁存保护：SoC 或电池温度超过上限、连续读温失败、连续写入失败时跳闸并交还系统。
+温度类原因降到上限以下自动恢复；写入失败和手动跳闸需点「清除跳闸」。</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.noct.thermalguard</string>
+			<key>key</key>
+			<string>keepGuard</string>
+			<key>label</key>
+			<string>启用保护开关</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>TGGuardSocController</string>
+			<key>label</key>
+			<string>保护开关 SoC 上限</string>
+			<key>footerText</key>
+			<string>可选 72 / 75 / 78 / 80 / 82 / 85 °C；须高于安全阀温度。</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>TGGuardBatteryController</string>
+			<key>label</key>
+			<string>保护开关电池上限</string>
+			<key>footerText</key>
+			<string>可选 45 / 48 / 50 / 52 / 55 °C。</string>
+		</dict>
+		<dict>
 			<key>cell</key>
 			<string>PSButtonCell</string>
+			<key>action</key>
+			<string>showGuardStatus:</string>
 			<key>label</key>
 			<string>查看保护状态</string>
 		</dict>
 		<dict>
-			<key>action</key>
-			<string>clearGuardTrip:</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
-			<key>footerText</key>
-			<string>跳闸后点这里恢复。</string>
+			<key>action</key>
+			<string>clearGuardTrip:</string>
 			<key>label</key>
 			<string>清除跳闸</string>
+			<key>footerText</key>
+			<string>跳闸后点这里恢复。</string>
 		</dict>
 	</array>
 	<key>title</key>

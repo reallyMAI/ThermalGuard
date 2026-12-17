@@ -23,7 +23,7 @@ $(BUNDLE_NAME)_FILES = $(wildcard Sources/*.m) $(wildcard Sources/*.c)
 #      tg_installed_package_version）
 #   2) Resources/Info.plist 的 CFBundleShortVersionString（兜底）
 # 三处都与 layout/DEBIAN/control 的 Version 保持一致。
-$(BUNDLE_NAME)_VERSION = 1.0.68
+$(BUNDLE_NAME)_VERSION = 1.0.69
 $(BUNDLE_NAME)_INSTALL_PATH = /Library/PreferenceBundles
 $(BUNDLE_NAME)_FRAMEWORKS = UIKit Foundation IOKit
 $(BUNDLE_NAME)_PRIVATE_FRAMEWORKS = Preferences HID

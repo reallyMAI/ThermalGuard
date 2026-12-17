@@ -977,6 +977,35 @@ static void tg_load_ring(TGHistRing *r) {
 }
 @end
 
+@interface TGGuardSocController : TGNumberListController
+@end
+@implementation TGGuardSocController
+- (NSString *)prefKey { return @"guardSocCelsius"; }
+// 上限：72 为默认；若安全阀启用且阈值更高，插件会把过低的值自动抬到「安全阀+3」。
+- (NSArray<NSNumber *> *)choices { return @[@72, @75, @78, @80, @82, @85]; }
+- (NSString *)titleForValue:(NSInteger)v {
+    return [NSString stringWithFormat:@"%ld °C", (long)v];
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"保护开关 SoC 上限";
+}
+@end
+
+@interface TGGuardBatteryController : TGNumberListController
+@end
+@implementation TGGuardBatteryController
+- (NSString *)prefKey { return @"guardBatteryCelsius"; }
+- (NSArray<NSNumber *> *)choices { return @[@45, @48, @50, @52, @55]; }
+- (NSString *)titleForValue:(NSInteger)v {
+    return [NSString stringWithFormat:@"%ld °C", (long)v];
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"保护开关电池上限";
+}
+@end
+
 @interface TGIntervalController : TGNumberListController
 @end
 @implementation TGIntervalController
