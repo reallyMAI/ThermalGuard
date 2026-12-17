@@ -104,6 +104,13 @@ static NSString *TGS(NSDictionary *d, NSString *k, NSString *dflt) {
     return v ? [v description] : dflt;
 }
 
+// 面板直接读用户配置（旧版插件状态里没有 valveEnabled 时的兜底）。
+static BOOL tg_pref_bool(NSString *key, BOOL dflt) {
+    id v = (__bridge_transfer id)CFPreferencesCopyAppValue(
+        (__bridge CFStringRef)key, CFSTR("com.noct.thermalguard"));
+    return [v isKindOfClass:[NSNumber class]] ? [v boolValue] : dflt;
+}
+
 // ── 状态新鲜度 ───────────────────────────────────────────────────────
 //
 // dylib 的定时器 500ms 一跳、写盘节流 2 秒，所以状态文件正常只会落后几秒。
@@ -541,13 +548,35 @@ static double tg_die_temp_direct(void) {
 
         BOOL stale   = tg_status_stale(st);
         BOOL tripped = [st[@"guardTripped"] boolValue];
+        // 状态里的 valveEnabled 是插件实际在用的值；旧版插件没这个字段时退回配置。
+        BOOL valveEnabled = st[@"valveEnabled"] ? [st[@"valveEnabled"] boolValue]
+                                                : tg_pref_bool(@"keepSafeValve", YES);
+        BOOL guardEnabled = st[@"guardEnabled"] ? [st[@"guardEnabled"] boolValue]
+                                                : tg_pref_bool(@"keepGuard", YES);
         // 停写时不能再说「接管中」——插件没运行，没有任何一层在接管。
-        NSString *valveText = stale ? @"—（插件未运行，状态未知）"
-            : ([st[@"valveOpen"] boolValue] ? @"OPEN（已交还系统）" : @"CLOSED（接管中）");
-        NSString *guardText = stale ? @"—（插件未运行，状态未知）"
-            : (tripped ? [NSString stringWithFormat:@"TRIPPED — %@",
-                          TGS(st, @"guardReason", @"?")]
-                       : @"正常（接管中）");
+        // 安全阀被用户关掉后 valveOpen 恒为 NO，以前一律显示 CLOSED（接管中），
+        // 看着像「关了却没生效」。现在明确区分「已停用」和「启用但未触发」。
+        NSString *valveText;
+        if (stale) {
+            valveText = @"—（插件未运行，状态未知）";
+        } else if (!valveEnabled) {
+            valveText = @"已关闭（未启用，不触发）";
+        } else if ([st[@"valveOpen"] boolValue]) {
+            valveText = @"OPEN（已交还系统）";
+        } else {
+            valveText = @"CLOSED（接管中）";
+        }
+        NSString *guardText;
+        if (stale) {
+            guardText = @"—（插件未运行，状态未知）";
+        } else if (!guardEnabled) {
+            guardText = @"已关闭（未启用）";
+        } else if (tripped) {
+            guardText = [NSString stringWithFormat:@"TRIPPED — %@",
+                         TGS(st, @"guardReason", @"?")];
+        } else {
+            guardText = @"正常（接管中）";
+        }
         [msg appendFormat:@"安全阀：%@\n", valveText];
         [msg appendFormat:@"保护开关：%@\n", guardText];
     } else {
@@ -577,6 +606,8 @@ static double tg_die_temp_direct(void) {
         NSString *banner = tg_status_age_banner(st);
         BOOL stale = tg_status_stale(st);
         BOOL tripped = [st[@"guardTripped"] boolValue];
+        BOOL guardEnabled = st[@"guardEnabled"] ? [st[@"guardEnabled"] boolValue]
+                                                : tg_pref_bool(@"keepGuard", YES);
         NSInteger fails = [st[@"guardFails"] integerValue];
         NSInteger misses = [st[@"guardMisses"] integerValue];
         NSInteger trips = [st[@"guardTripCount"] integerValue];
@@ -589,11 +620,13 @@ static double tg_die_temp_direct(void) {
             @"%@",
             banner,
             stale ? @"未知（插件未运行，状态未更新）"
-                  : (tripped ? @"已跳闸（交还系统）" : @"正常（接管中）"),
+                  : (!guardEnabled ? @"已关闭（未启用）"
+                  : (tripped ? @"已跳闸（交还系统）" : @"正常（接管中）")),
             TGS(st, @"guardReason", @"?"),
             (long)trips, (long)fails, (long)misses,
             stale ? @"插件当前没有运行，以上是停写前的旧数据。「清除跳闸」只在插件运行时有效。"
-                  : (tripped ? @"温度类原因会在冷却后自动恢复；写入失败与手动关闭需要点「清除跳闸」。" : @"")];
+                  : (!guardEnabled ? @"保护开关未启用，打开后才会锁存跳闸。"
+                  : (tripped ? @"温度类原因会在冷却后自动恢复；写入失败与手动关闭需要点「清除跳闸」。" : @""))];
     }
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"保护开关"
                              message:msg

@@ -11,7 +11,7 @@
 //    任何档位都不会改变实际充电电流。跨机型做这个需要内核补丁，
 //    用户态做不到 —— 与其留一个永远显示"未生效"的功能，不如删掉。
 //
-#define TG_VERSION @"1.0.67"   // 与 control 的 Version 保持一致
+#define TG_VERSION @"1.0.68"   // 与 control 的 Version 保持一致
 
 // 崩溃循环判定后的冷却重试间隔（秒）。
 // 旧实现是判定后直接 return，进程活多久就空转多久 —— 2026-12-08 因此空了 12.8 小时。
@@ -218,6 +218,9 @@ static void tg_write_status_impl(void) {
     d[@"antiDim"]       = @([c dimActive]);
     d[@"anyFeature"]    = @([c anyFeatureActive]);   // 三个功能任一开着
     d[@"valveOpen"]     = @(g_valveOpen);
+    // 阀门是否启用（keepSafeValve）。只看 valveOpen 分不清「启用了但温度没到」
+    // 和「用户把安全阀关了」，面板必须能区分这两种 CLOSED。
+    d[@"valveEnabled"]  = @(c.safeValve);
 
     double die = TGSensorDieTemperature();
     double bat = TGSensorBatteryTemperature();
@@ -664,5 +667,4 @@ static void tg_startup(void) {
         });
     }
 }
-
 
