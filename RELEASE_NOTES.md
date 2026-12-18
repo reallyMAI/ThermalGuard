@@ -1,6 +1,14 @@
-# ThermalGuard 1.0.69 — 更新说明
+# ThermalGuard 1.0.70 — 更新说明
 
-## 本版修复
+## 本版
+
+- 包元数据里的维护者 / 作者由 `NOCTIS` 改为 `reallyMAI`
+  （`layout/DEBIAN/control` 的 `Maintainer` / `Author`）。
+- 功能与 1.0.69 相同，此版本仅更新署名并重新出包。
+
+## 1.0.69 更新说明（保留）
+
+### 本版修复
 
 - **新增保护开关独立分组和独立开关。** 「查看状态」下方现在有
   「⑤ 保护开关（锁存跳闸）」分组：启用保护开关、SoC 上限、电池上限、
@@ -37,7 +45,7 @@
 ## 安装
 
 ```bash
-dpkg -i com.noct.thermalguard_1.0.69_iphoneos-arm64e.deb
+dpkg -i com.noct.thermalguard_1.0.70_iphoneos-arm64e.deb
 ```
 
 安装后重启 `thermalmonitord` 生效：`killall thermalmonitord`

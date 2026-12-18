@@ -1,6 +1,6 @@
 Package: com.noct.thermalguard
 Name: ThermalGuard
-Version: 1.0.69
+Version: 1.0.70
 Architecture: iphoneos-arm
 Description: 温控管家：防降频、防暗屏、温控记录
  关闭温度降频、屏幕不因发热变暗、24h 温控记录（含屏幕亮度），
@@ -13,6 +13,6 @@ Description: 温控管家：防降频、防暗屏、温控记录
  充电功率曲线已在 1.0.51 移除：iOS 16.5 的充电 IC 不接受用户态写入。
 Depends: mobilesubstrate (>= 0.10.0) | ellekit, firmware (>= 15.0)
 Conflicts: com.be-huge.insulation, com.axs.cpufree, com.noct.nothrottle
-Maintainer: NOCTIS
-Author: NOCTIS
+Maintainer: reallyMAI
+Author: reallyMAI
 Section: Tweaks
